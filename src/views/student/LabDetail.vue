@@ -28,6 +28,7 @@ import {
 } from '@/api/student/lab'
 import { pickAndUpload } from '@/utils/upload'
 import { downloadFile, previewFile } from '@/utils/filePreview'
+import StepWizard from './lab/ops/StepWizard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,6 +41,8 @@ const task = ref(null)
 /** 报告详情（来自 GET /experiment-submissions/{subId}，未提交时为 null） */
 const detail = ref(null)
 const detailError = ref('')
+/** 当前页签：ops 实验操作 / report 实验报告 / review 批阅结果 */
+const activeTab = ref('ops')
 
 function parseTime(t) {
   if (!t) return null
@@ -290,6 +293,20 @@ function backToList() {
   router.push({ name: 'StuLab' })
 }
 
+/**
+ * 操作台自动生成的报告草稿 → 填入报告正文（★ 2026-12-01）
+ * 由 StepWizard 通过 @draft 事件抛出；此处只填值并打开提交弹窗，不自动提交。
+ */
+function applyDraft(text) {
+  if (!text) {
+    ElMessage.warning('还没有可用的草稿，先在「实验操作」页签完成几步操作')
+    return
+  }
+  reportText.value = text
+  activeTab.value = 'report'
+  submitVisible.value = true
+}
+
 /** 从列表「去提交 / 去补交」进来时自动打开提交弹窗，减少一次点击 */
 async function init() {
   await load()
@@ -358,55 +375,65 @@ onMounted(init)
         </div>
       </el-card>
 
-      <!-- 未提交：空状态 + 提交入口；已提交：正文 / 附件 / 评语 -->
-      <el-card v-if="!hasReport" shadow="never" class="mt16">
-        <EmptyState desc="该实验尚未提交报告，可在上方点击「上传报告」提交" />
-      </el-card>
+      <!-- 操作台 / 实验报告 / 批阅结果 三个页签（★ 2026-12-01 新增「实验操作」页签） -->
+      <el-tabs v-model="activeTab" class="mt16">
+        <el-tab-pane label="实验操作" name="ops">
+          <StepWizard :task-id="taskId" :task="task" @draft="applyDraft" />
+        </el-tab-pane>
 
-      <template v-else>
-        <el-alert v-if="detailError" class="mt16" type="warning" :closable="false" show-icon
-          :title="detailError" />
-        <el-card shadow="never" class="mt16">
-          <div class="card-title mb12">报告正文</div>
-          <div v-if="bodySections.length" class="report-body">
-            <div v-for="(s, i) in bodySections" :key="i" class="report-sec">
-              <div class="report-sec-title">{{ s.section }}</div>
-              <div class="report-sec-body">{{ s.content }}</div>
+        <el-tab-pane label="实验报告" name="report">
+          <el-card v-if="!hasReport" shadow="never">
+            <EmptyState desc="该实验尚未提交报告，可在上方点击「上传报告」提交" />
+          </el-card>
+
+          <template v-else>
+            <el-alert v-if="detailError" type="warning" :closable="false" show-icon
+              :title="detailError" />
+            <el-card shadow="never">
+              <div class="card-title mb12">报告正文</div>
+              <div v-if="bodySections.length" class="report-body">
+                <div v-for="(s, i) in bodySections" :key="i" class="report-sec">
+                  <div class="report-sec-title">{{ s.section }}</div>
+                  <div class="report-sec-body">{{ s.content }}</div>
+                </div>
+              </div>
+              <div v-else class="muted">本次提交没有填写正文内容</div>
+
+              <template v-if="files.length">
+                <div class="card-title mt16 mb12">报告附件（{{ files.length }}）</div>
+                <div class="links">
+                  <el-link v-for="(f, i) in files" :key="i" type="primary" :underline="false" @click="openFile(f)">
+                    <BaseIcon name="paperclip" :size="12" />{{ f.name }}
+                  </el-link>
+                </div>
+              </template>
+            </el-card>
+          </template>
+        </el-tab-pane>
+
+        <el-tab-pane v-if="hasReport" label="批阅结果" name="review">
+          <el-card shadow="never">
+            <div class="card-title mb12">批阅结果</div>
+            <div class="result-grid">
+              <div><span class="lbl">教师评分</span><b class="val">{{ detail?.score != null ? detail.score : '待批阅' }}</b></div>
+              <div><span class="lbl">等级</span><b class="val">{{ detail?.grade || '—' }}</b></div>
+              <div><span class="lbl">AI 预审分</span><b class="val">{{ detail?.aiScore != null ? detail.aiScore : '—' }}</b></div>
+              <div><span class="lbl">批阅时间</span><b class="val">{{ fmtFull(detail?.gradedTime) }}</b></div>
             </div>
-          </div>
-          <div v-else class="muted">本次提交没有填写正文内容</div>
-
-          <template v-if="files.length">
-            <div class="card-title mt16 mb12">报告附件（{{ files.length }}）</div>
-            <div class="links">
-              <el-link v-for="(f, i) in files" :key="i" type="primary" :underline="false" @click="openFile(f)">
-                <BaseIcon name="paperclip" :size="12" />{{ f.name }}
-              </el-link>
-            </div>
-          </template>
-        </el-card>
-
-        <el-card shadow="never" class="mt16">
-          <div class="card-title mb12">批阅结果</div>
-          <div class="result-grid">
-            <div><span class="lbl">教师评分</span><b class="val">{{ detail?.score != null ? detail.score : '待批阅' }}</b></div>
-            <div><span class="lbl">等级</span><b class="val">{{ detail?.grade || '—' }}</b></div>
-            <div><span class="lbl">AI 预审分</span><b class="val">{{ detail?.aiScore != null ? detail.aiScore : '—' }}</b></div>
-            <div><span class="lbl">批阅时间</span><b class="val">{{ fmtFull(detail?.gradedTime) }}</b></div>
-          </div>
-          <div class="card-title mt16 mb12">教师评语</div>
-          <div v-if="detail?.comment" class="comment-box">{{ detail.comment }}</div>
-          <div v-else class="muted">教师尚未填写评语</div>
-          <template v-if="detail?.aiComment">
-            <div class="card-title mt16 mb12">AI 预审意见</div>
-            <div class="comment-box ai">{{ detail.aiComment }}</div>
-          </template>
-          <template v-if="annotations.length">
-            <div class="card-title mt16 mb12">教师批注</div>
-            <div v-for="(a, i) in annotations" :key="i" class="comment-box">{{ a.text }}</div>
-          </template>
-        </el-card>
-      </template>
+            <div class="card-title mt16 mb12">教师评语</div>
+            <div v-if="detail?.comment" class="comment-box">{{ detail.comment }}</div>
+            <div v-else class="muted">教师尚未填写评语</div>
+            <template v-if="detail?.aiComment">
+              <div class="card-title mt16 mb12">AI 预审意见</div>
+              <div class="comment-box ai">{{ detail.aiComment }}</div>
+            </template>
+            <template v-if="annotations.length">
+              <div class="card-title mt16 mb12">教师批注</div>
+              <div v-for="(a, i) in annotations" :key="i" class="comment-box">{{ a.text }}</div>
+            </template>
+          </el-card>
+        </el-tab-pane>
+      </el-tabs>
     </template>
 
     <!-- 提交 / 重新提交报告 -->

@@ -37,3 +37,42 @@ export function labReportDetail(submissionId) {
 export function downloadLabReport(submissionId) {
   return request.get(`/api/v1/stu/experiment-submissions/${submissionId}/report`)
 }
+
+/**
+ * 实验操作台（★ 2026-12-01 新增，学生 PC 端自有接口）
+ *
+ * 方案一「分步实验向导」：教师在实验任务下配置若干操作步骤，学生按步骤完成虚拟操作，
+ * 系统逐步校验并留痕，最后自动汇总成报告草稿。
+ *
+ * 返回结构：
+ * {
+ *   taskId, taskTitle, courseName, deadline, totalScore,
+ *   enabled,        // 教师是否配置了步骤（false 时前端提示"该实验未配置操作台"）
+ *   steps: [ { stepId, stepNo, title, stepType, content, widgetJson, scorePoint, hint, passed } ],
+ *   state,          // 本人进度：currentStep/finishedSteps/totalSteps/progress/status/draftReport
+ *   logs: [ { logId, stepId, attemptNo, inputJson, resultJson, score, status, opTime } ]
+ * }
+ */
+export function experimentOperations(taskId) {
+  return request.get(`/api/v1/stu/experiments/${taskId}/operations`)
+}
+
+/**
+ * 提交一步操作（★ 2026-12-01 新增）
+ *
+ * @param {number} taskId  实验任务 id
+ * @param {number} stepId  步骤 id
+ * @param {object} payload { input: { 字段key: 值 }, durationMs: 本步耗时(毫秒) }
+ * @returns 判定结果：{ passed, status, score, scorePoint, messages, progress, finishedSteps,
+ *                     totalSteps, currentStep, nextStepId, draftReport, message }
+ */
+export function submitOperationRecord(taskId, stepId, payload) {
+  return request.post(`/api/v1/stu/experiments/${taskId}/operations/${stepId}/records`, payload)
+}
+
+/**
+ * 报告草稿（★ 2026-12-01 新增）：由操作留痕自动汇总，供学生复制进报告正文。
+ */
+export function experimentReportDraft(taskId) {
+  return request.get(`/api/v1/stu/experiments/${taskId}/report-draft`)
+}
