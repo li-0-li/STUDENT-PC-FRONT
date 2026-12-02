@@ -26,7 +26,7 @@ import BaseIcon from '@/components/base/BaseIcon.vue'
 import AppealDialog from '@/components/business/AppealDialog.vue'
 import { homeworkList } from '@/api/student/homework'
 import { experimentList } from '@/api/student/lab'
-import { myCourses } from '@/api/student/course'
+import { myCourses, courseContacts } from '@/api/student/course'
 import { assignTypeLabel } from '@/utils/questionType'
 
 const route = useRoute()
@@ -231,10 +231,17 @@ async function load() {
     const carr = Array.isArray(cs) ? cs : cs?.list || []
     courseOptions.value = carr
       .filter((c) => c?.courseId != null)
-      .map((c) => ({ courseId: Number(c.courseId), courseName: c.courseName || `课程 #${c.courseId}` }))
+      .map((c) => ({
+        courseId: Number(c.courseId),
+        courseName: c.courseName || `课程 #${c.courseId}`,
+        teacherName: c.teacherName || '',
+        courseCode: c.courseCode || '',
+        studentCount: c.studentCount,
+        status: c.status || ''
+      }))
     if (!courseOptions.value.length) {
       const m = new Map()
-      for (const r of allHomework.value) {
+      for (const r of [...allHomework.value, ...allLabs.value]) {
         if (r.courseId == null || m.has(Number(r.courseId))) continue
         m.set(Number(r.courseId), { courseId: Number(r.courseId), courseName: r.courseName || `课程 #${r.courseId}` })
       }
@@ -248,6 +255,48 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+/* ---------- 布置教师（★ 2026-12-02 新增） ----------
+ * 课程名/教师名来自 GET /api/v1/stu/courses（本人已选课程，与任务可见范围一致），
+ * 点击时再按需取 GET /api/v1/stu/course-contacts 补齐教师账号信息。
+ */
+const courseMap = computed(() => {
+  const m = new Map()
+  for (const c of courseOptions.value) m.set(Number(c.courseId), c)
+  return m
+})
+function teacherOf(row) {
+  return courseMap.value.get(Number(row.courseId))?.teacherName || ''
+}
+const teacherVisible = ref(false)
+const teacherLoading = ref(false)
+const teacherCourse = ref(null)
+const teacherUsers = ref([])
+
+async function openTeacher(row) {
+  const c = courseMap.value.get(Number(row.courseId)) || {
+    courseId: row.courseId,
+    courseName: row.courseName || `课程 #${row.courseId}`
+  }
+  teacherCourse.value = { ...c, taskTitle: row.title, taskType: tab.value === 'lab' ? '实验' : '作业' }
+  teacherUsers.value = []
+  teacherVisible.value = true
+  teacherLoading.value = true
+  try {
+    const d = await courseContacts(row.courseId)
+    const list = Array.isArray(d) ? d : d?.list || []
+    teacherUsers.value = list.filter((u) => u?.roleName === 'teacher')
+  } catch {
+    teacherUsers.value = []
+  } finally {
+    teacherLoading.value = false
+  }
+}
+function gotoCourse() {
+  if (!teacherCourse.value?.courseId) return
+  teacherVisible.value = false
+  router.push({ name: 'StuCourseDetail', params: { courseId: teacherCourse.value.courseId } })
 }
 
 /* ---------- 作业列表 + 筛选（不再拆分进行中/历史归档，全部作业同表展示） ---------- */
@@ -519,6 +568,16 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
               <div class="hw-sub" v-else>{{ s.row.courseName || '—' }}</div>
             </template>
           </el-table-column>
+          <!-- ★ 2026-12-02 布置教师：点击查看课程与任课老师信息 -->
+          <el-table-column label="布置教师" width="124" align="center">
+            <template #default="s">
+              <el-link v-if="teacherOf(s.row)" type="primary" :underline="false" class="teacher-link"
+                @click.stop="openTeacher(s.row)">
+                <BaseIcon name="user" :size="12" />{{ teacherOf(s.row) }}
+              </el-link>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="状态" width="118" align="center">
             <template #default="s">
               <span class="status" :class="subMeta(s.row).cls">{{ subMeta(s.row).text }}</span>
@@ -576,6 +635,10 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
             <span v-if="tab !== 'lab'" class="status" :class="subMeta(r).cls">{{ subMeta(r).text }}</span>
           </div>
           <div class="hw-sub">{{ tab === 'lab' ? (r.courseName || '—') : (assignTypeLabel(r.assignType) + ' · ' + (r.courseName || '—')) }}</div>
+          <div class="hw-sub">
+            布置教师：<el-link v-if="teacherOf(r)" type="primary" :underline="false" @click.stop="openTeacher(r)">{{ teacherOf(r) }}</el-link>
+            <span v-else>—</span>
+          </div>
           <div class="hw-card-foot">
             <span class="small muted">截止 {{ fmt(r.deadline) }}</span>
             <el-button v-if="tab !== 'lab' && isOverdue(r) && !hasSubmission(r) && canMakeUp(r)"
@@ -596,6 +659,38 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
 
     <AppealDialog v-model="appealVisible" :assignment-id="appealTarget?.assignmentId || 0"
       :title="appealTarget?.title || ''" @success="load" />
+
+    <!-- ★ 2026-12-02 布置教师：课程 + 任课老师信息 -->
+    <el-dialog v-model="teacherVisible" title="课程与任课教师" width="520px">
+      <div v-loading="teacherLoading">
+        <div class="teacher-head">
+          <span class="teacher-avatar">{{ (teacherCourse?.teacherName || '师').slice(0, 1) }}</span>
+          <div>
+            <div class="teacher-name">{{ teacherCourse?.teacherName || '未指定教师' }}</div>
+            <div class="small muted">{{ teacherCourse?.taskType }}「{{ teacherCourse?.taskTitle }}」的布置教师</div>
+          </div>
+        </div>
+        <el-descriptions :column="2" size="small" border class="mt16">
+          <el-descriptions-item label="课程名称">{{ teacherCourse?.courseName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="课程代码">{{ teacherCourse?.courseCode || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="选课人数">{{ teacherCourse?.studentCount ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="课程状态">{{ teacherCourse?.status || '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="card-title mt16 mb8">任课教师账号</div>
+        <div v-if="teacherUsers.length" class="teacher-list">
+          <div v-for="u in teacherUsers" :key="u.userId" class="teacher-row">
+            <span class="teacher-badge">师</span>
+            <span>{{ u.nickName || u.userName }}</span>
+            <span class="small muted">{{ u.userName }}</span>
+          </div>
+        </div>
+        <div v-else-if="!teacherLoading" class="small muted">暂无更多教师账号信息</div>
+      </div>
+      <template #footer>
+        <el-button @click="teacherVisible = false">关闭</el-button>
+        <el-button type="primary" @click="gotoCourse">查看课程详情</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -661,6 +756,18 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
 .hw-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .hw-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .mobile-only { display: none; }
+.teacher-link { font-size: 12.5px; }
+.muted { color: var(--ink-500); }
+.card-title { font-size: 13.5px; font-weight: 700; color: var(--ink-900); }
+.mb8 { margin-bottom: 8px; }
+.teacher-head { display: flex; align-items: center; gap: 12px; }
+.teacher-avatar { flex: none; width: 42px; height: 42px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--brand-600); color: #fff; font-size: 16px; font-weight: 700; }
+.teacher-name { font-size: 16px; font-weight: 700; color: var(--ink-900); }
+.teacher-list { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+.teacher-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 13px; }
+.teacher-row + .teacher-row { border-top: 1px dashed var(--border); }
+.teacher-row .small { margin-left: auto; }
+.teacher-badge { width: 22px; height: 22px; border-radius: 6px; background: var(--brand-50, #f0fdfa); color: var(--brand-600); font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
 @media (max-width: 900px) {
   .summary-row { grid-template-columns: repeat(2, 1fr); }
   .desktop-only { display: none; }

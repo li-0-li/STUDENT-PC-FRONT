@@ -18,13 +18,15 @@
  *   「lastMessage 与 unreadCount 为扩展字段…当前暂未映射，分别返回 null 与 0」。
  *   → direct 会话的 `title` 应由后端解析成**对方昵称**（如「李老师」），前端拿不到对方姓名。
  */
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import EmptyState from '@/components/base/EmptyState.vue'
 import ReportDialog from '@/components/business/ReportDialog.vue'
+import Notice from './Notice.vue'
+import Support from '@/views/shared/Support.vue'
 import { useUserStore } from '@/store/user'
 import { useMessageStore } from '@/store/message'
 import {
@@ -58,17 +60,31 @@ import { resolveAvatarUrl, avatarFallbackUrl, resolveMediaUrl, mediaFallbackUrl,
 import { downloadFile, fileKind, previewFile } from '@/utils/filePreview'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 const msgStore = useMessageStore()
 
 /**
- * ★ 2026-11-10 「消息」分区导航：我的对话（本页）/ 系统通知 / 在线客服。
- * 侧栏「消息」与顶栏铃铛都能直达「我的对话」；本页始终展示会话列表 + 当前对话窗。
+ * ★ 2026-12-02 消息分区统一：
+ * 「我的对话 / 系统通知 / 在线客服」都收敛到本页一个消息中心，用 query.tab 切换，
+ * 不再跳到独立的 Notice / 不存在的 Support 路由。侧栏「消息」与顶栏铃铛都进这一页：
+ *   侧栏 → /student/messages           （默认我的对话）
+ *   铃铛 → /student/messages?tab=notice（系统通知）
  */
-const msgTab = ref('chat')
+const MSG_TABS = ['chat', 'notice', 'support']
+function tabFromQuery() {
+  const t = String(route.query.tab || 'chat')
+  return MSG_TABS.includes(t) ? t : 'chat'
+}
+const msgTab = ref(tabFromQuery())
+watch(() => route.query.tab, (v) => {
+  const next = MSG_TABS.includes(String(v || '')) ? String(v) : 'chat'
+  if (next !== msgTab.value) msgTab.value = next
+})
 function onMsgTabChange(v) {
-  if (v === 'notice') router.push({ name: 'StuNotice' })
-  else if (v === 'support') router.push({ name: 'StuSupport' })
+  // 注意：v-model 会先改 msgTab，所以这里要和 URL 上的 tab 比，不能和 msgTab 比
+  if (v === tabFromQuery()) return
+  router.replace({ name: 'StuMessages', query: v === 'chat' ? {} : { tab: v } })
 }
 
 /** 契约表 2-10 convType 取值 → 中文标签（★ 2026-10-27 兼容库里实际的 group / notice 写法） */
@@ -1531,26 +1547,33 @@ onUnmounted(() => {
 
 <template>
   <div class="msg-page">
-    <PageHeader title="消息 · 我的对话" desc="会话列表与当前对话窗口" back back-to="/student/courses">
+    <PageHeader
+      :title="msgTab === 'notice' ? '消息 · 系统通知' : msgTab === 'support' ? '消息 · 在线客服' : '消息 · 我的对话'"
+      :desc="msgTab === 'chat' ? '会话列表与当前对话窗口' : '消息中心 · 一个入口切换对话、通知与客服'"
+      back
+      back-to="/student/courses"
+    >
       <template #actions>
         <el-tag type="info" effect="light">{{ unreadTotal() }} 条未读</el-tag>
-        <!-- ★ 2026-11-10 消息分区：我的对话 / 系统通知 / 在线客服，入口明确可达 -->
+        <!-- ★ 2026-12-02 消息分区统一：三个页签都在本页切换，不再跳独立路由 -->
         <el-radio-group v-model="msgTab" size="small" @change="onMsgTabChange">
           <el-radio-button value="chat">我的对话</el-radio-button>
           <el-radio-button value="notice">系统通知</el-radio-button>
           <el-radio-button value="support">在线客服</el-radio-button>
         </el-radio-group>
-        <el-button size="small" type="primary" @click="openNew">
-          <BaseIcon name="plus" :size="13" />发起会话
-        </el-button>
-        <el-button size="small" title="我收藏的消息" @click="openFavorites">
-          <BaseIcon name="star" :size="14" />收藏
-        </el-button>
-        <el-button size="small" @click="load"><BaseIcon name="refresh-cw" :size="14" />刷新</el-button>
+        <template v-if="msgTab === 'chat'">
+          <el-button size="small" type="primary" @click="openNew">
+            <BaseIcon name="plus" :size="13" />发起会话
+          </el-button>
+          <el-button size="small" title="我收藏的消息" @click="openFavorites">
+            <BaseIcon name="star" :size="14" />收藏
+          </el-button>
+          <el-button size="small" @click="load"><BaseIcon name="refresh-cw" :size="14" />刷新</el-button>
+        </template>
       </template>
     </PageHeader>
 
-    <div class="chat-wrap">
+    <div v-if="msgTab === 'chat'" class="chat-wrap">
       <!-- 会话列表 -->
       <div class="conv-list">
         <div class="conv-search">
@@ -1871,6 +1894,12 @@ onUnmounted(() => {
       </div>
       <EmptyState v-else desc="请选择左侧会话开始聊天" />
     </div>
+
+    <!-- ★ 2026-12-02 系统通知：内嵌为消息中心页签，不再跳独立页面 -->
+    <Notice v-else-if="msgTab === 'notice'" :embedded="true" />
+
+    <!-- ★ 2026-12-02 在线客服：内嵌为消息中心页签，不再跳独立页面 -->
+    <Support v-else :embedded="true" />
 
     <!-- ★ 2026-11-13 聊天图片大图预览（点缩略图打开，点遮罩关闭） -->
     <el-image-viewer

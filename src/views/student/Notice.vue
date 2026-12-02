@@ -17,6 +17,9 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import { notificationList, markNoticesRead } from '@/api/student/message'
 
+/** ★ 2026-12-02 内嵌模式：作为「消息中心」的系统通知页签时隐藏自己的 PageHeader */
+defineProps({ embedded: { type: Boolean, default: false } })
+
 const router = useRouter()
 
 const TABS = [
@@ -121,7 +124,7 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="系统通知" desc="作业批改 / 课堂 / 调课等系统通知，支持标记已读" back back-to="/student/messages">
+    <PageHeader v-if="!embedded" title="系统通知" desc="作业批改 / 课堂 / 调课等系统通知，支持标记已读" back back-to="/student/messages">
       <template #actions>
         <span class="small muted" style="margin-right: 10px">{{ unreadTip }}</span>
         <!-- ★ 2026-11-10 消息分区回跳：从通知页也能一步回到「我的对话」 -->
@@ -133,6 +136,7 @@ onMounted(load)
     </PageHeader>
 
     <div class="row" style="margin-bottom: 14px">
+      <span class="small muted" style="margin-right: 10px">{{ unreadTip }}</span>
       <span class="ntabs">
         <span
           v-for="t in TABS"
@@ -145,6 +149,10 @@ onMounted(load)
           <span v-if="unreadOf(t.k)" class="cnt">{{ unreadOf(t.k) }}</span>
         </span>
       </span>
+      <!-- 内嵌进消息中心时，PageHeader 隐藏，标为已读操作在这里保留 -->
+      <el-button v-if="embedded" size="small" style="margin-left: auto" @click="readAll">
+        <BaseIcon name="check" :size="14" />全部标为已读
+      </el-button>
     </div>
 
     <div class="stack" style="gap: 10px">

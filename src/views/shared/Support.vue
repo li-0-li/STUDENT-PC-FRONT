@@ -16,6 +16,9 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import ReportDialog from '@/components/business/ReportDialog.vue'
 import { consult, ticketList, ticketMessages, sendTicketMessage } from '@/api/student/support'
 
+/** ★ 2026-12-02 内嵌模式：作为「消息中心」的在线客服页签时隐藏自己的 PageHeader */
+defineProps({ embedded: { type: Boolean, default: false } })
+
 /* ---------------- FAQ（照原型） ---------------- */
 const FAQ = [
   {
@@ -182,7 +185,7 @@ const SCOPES = ['账号与登录', '课程与资源', '作业与批改', '实验
 
 <template>
   <div>
-    <PageHeader title="客服与帮助" desc="遇到问题可通过在线客服或电话联系我们，工作时间外可留言等待回复" back back-to="/student/messages">
+    <PageHeader v-if="!embedded" title="客服与帮助" desc="遇到问题可通过在线客服或电话联系我们，工作时间外可留言等待回复" back back-to="/student/messages">
       <template #actions>
         <el-tag type="success" effect="light"><BaseIcon name="clock" :size="13" />客服在线 9:00–18:00</el-tag>
       </template>

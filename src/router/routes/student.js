@@ -84,9 +84,10 @@ export default [
     }
   },
   {
+    // ★ 2026-12-02 消息中心统一：旧链接重定向到统一消息页的系统通知页签
     path: 'student/notice',
     name: 'StuNotice',
-    component: v('Notice'),
+    redirect: { name: 'StuMessages', query: { tab: 'notice' } },
     meta: {
       menuId: 'notice',
       title: '系统通知',
@@ -161,9 +162,10 @@ export default [
     }
   },
   {
+    // ★ 2026-12-02 消息中心统一：旧链接重定向到统一消息页的在线客服页签
     path: 'student/support',
     name: 'StuSupport',
-    component: vs('Support'),
+    redirect: { name: 'StuMessages', query: { tab: 'support' } },
     meta: {
       menuId: 'support',
       title: '客服',

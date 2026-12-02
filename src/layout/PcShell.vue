@@ -173,16 +173,22 @@ function onCommand(cmd) {
 }
 
 /**
- * ★ 2026-11-10 铃铛「消息入口」：原来只跳系统通知，学生没有一条路能从顶栏进「我的对话」。
- * 现在下拉明确给出「我的对话 / 系统通知」两项；教师与管理员仍走原消息页。
+ * ★ 2026-12-02 铃铛与侧栏「消息」统一为同一个消息中心：
+ * 铃铛不再重复列出「我的对话 / 系统通知」两项，只保留一个「消息中心」入口，
+ * 进去后由页内页签切换对话与通知；铃铛带未读通知时直达系统通知页签。
+ * 教师与管理员仍走各自的消息页。
  */
-function onBellCommand(cmd) {
+/** 铃铛角标 = 会话未读 + 系统通知未读（与消息中心页内口径一致） */
+const allUnread = computed(() => (userStore.unread || 0) + (msgStore.total || 0))
+function onBellCommand() {
   if (!isStudent.value) {
     router.push(`/${role.value}/messages`)
     return
   }
-  if (cmd === 'notice') router.push({ name: 'StuNotice' })
-  else router.push({ name: 'StuMessages' })
+  router.push({
+    name: 'StuMessages',
+    query: (userStore.unread || 0) > 0 ? { tab: 'notice' } : {}
+  })
 }
 </script>
 
@@ -208,22 +214,20 @@ function onBellCommand(cmd) {
 
       <div class="spacer" />
       <el-dropdown trigger="click" @command="onBellCommand">
-        <el-badge :value="userStore.unread" :max="99" :hidden="userStore.unread === 0" class="bell">
+        <el-badge :value="allUnread" :max="99" :hidden="allUnread === 0" class="bell">
           <el-button
             text
             circle
-            :title="userStore.unread ? `${userStore.unread} 条未读通知` : '消息'"
+            :title="allUnread ? `${allUnread} 条未读消息` : '消息中心'"
           >
             <BaseIcon name="bell" :size="18" />
           </el-button>
         </el-badge>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="chat">
-              <BaseIcon name="message-circle" :size="14" />我的对话
-            </el-dropdown-item>
-            <el-dropdown-item command="notice">
-              <BaseIcon name="bell" :size="14" />系统通知
+            <el-dropdown-item command="center">
+              <BaseIcon name="message-circle" :size="14" />消息中心
+              <span v-if="allUnread" class="small muted" style="margin-left: 8px">{{ allUnread }} 条未读</span>
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
