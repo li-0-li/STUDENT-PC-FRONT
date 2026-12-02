@@ -10,7 +10,7 @@
  *
  * 阈值唯一来源：RuoYi-Vue-zhike/deploy/local-audio/audio-thresholds.json 的 sync 段。
  */
-import thresholds from '../../../RuoYi-Vue-zhike/deploy/local-audio/audio-thresholds.json'
+import thresholds from '../../deploy/local-audio/audio-thresholds.json'
 
 const SYNC = thresholds.sync || {}
 const CFG = SYNC.autoCalibration || {}
