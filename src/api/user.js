@@ -7,7 +7,7 @@
  *   与骨架 README §八 那句「路径 `/api/v1/{端}/{模块}`」不一致，已记入对齐清单待 PM 裁定。
  *   接口编号直接标文档表号，方便与验收用例对照。
  */
-import request from '../request'
+import request from './request'
 
 /** 表 2-18 实名 / 学籍认证提交  POST /api/v1/auth/certification */
 export function submitCertification(data) {

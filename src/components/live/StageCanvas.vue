@@ -16,7 +16,7 @@ import { computed, ref, watch } from 'vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import SlideViewer from './SlideViewer.vue'
 import BoardLayer from './BoardLayer.vue'
-import thresholds from '../../../../RuoYi-Vue-zhike/deploy/local-audio/audio-thresholds.json'
+import thresholds from '../../../deploy/local-audio/audio-thresholds.json'
 
 const SYNC = thresholds.sync || {}
 const VIDEO_DRIFT_SEC = (SYNC.videoDriftMs?.good || 300) / 1000

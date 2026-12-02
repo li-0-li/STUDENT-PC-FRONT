@@ -1,0 +1,73 @@
+{
+  "$schema": "./audio-thresholds.schema.json",
+  "version": 2,
+  "description": "本地实时音频联调判定阈值。仅用于本地联调，不参与生产运行。v2 增加「实时语音与课件动画统一时间轴」同步误差口径。",
+  "durationSec": 45,
+  "connectTimeoutMs": 8000,
+  "sampleIntervalMs": 2000,
+  "minPacketsReceived": 100,
+  "minBytesReceived": 4096,
+  "expectedCodec": "audio/opus",
+  "thresholds": {
+    "rttMs": { "good": 150, "warn": 300 },
+    "jitterMs": { "good": 80, "warn": 150 },
+    "jitterBufferMs": { "good": 150, "warn": 300 },
+    "lossRate": { "good": 0.01, "warn": 0.05 },
+    "freezeCount": { "good": 0, "warn": 2 },
+    "e2eProxyMs": { "good": 300, "warn": 600 }
+  },
+  "sync": {
+    "clockSkewMs": { "good": 50, "warn": 120, "fail": 250 },
+    "markerDriftMs": { "good": 80, "warn": 150, "fail": 250 },
+    "stageActionLatencyMs": { "good": 300, "warn": 600 },
+    "controlFrameP95Ms": { "good": 200, "warn": 400 },
+    "videoDriftMs": { "good": 300, "warn": 500 },
+    "audioOutputLatencyMs": { "min": 20, "max": 500, "default": 120 },
+    "maxMarkerAgeMs": 5000,
+    "manualOffsetMs": { "min": -500, "max": 500, "step": 10, "default": 0 },
+    "autoCalibration": {
+      "minSamples": 3,
+      "maxSamples": 12,
+      "ewmaAlpha": 0.25,
+      "recalibrateIntervalMs": 30000,
+      "maxRttForSampleMs": 300
+    },
+    "queue": { "maxPending": 64, "tickMs": 100, "idleTickMs": 500 },
+    "switchGraceMs": 200,
+    "seekGraceMs": 300,
+    "degradedOn": ["autoplayBlocked", "subscriptionFailed", "mediaDevicesError", "reconnecting", "networkPoor"]
+  },
+  "failOn": [
+    "noRemoteAudio",
+    "noPackets",
+    "codecMismatch",
+    "authError",
+    "studentForbidden",
+    "connectTimeout",
+    "audioDeviceError",
+    "markerDriftFail"
+  ],
+  "warnOn": [
+    "rttWarn",
+    "jitterWarn",
+    "lossWarn",
+    "jitterBufferWarn",
+    "subscriptionRetry",
+    "autoplayBlocked",
+    "echoCancellationUnavailable",
+    "micPermissionSkipped",
+    "clockSkewWarn",
+    "markerDriftWarn",
+    "audioDegraded"
+  ],
+  "notes": [
+    "good/warn 为联调判定阈值；UI 里 audioRoomClient 仍沿用 JITTER_WARN_MS=150 / LOSS_WARN_RATE=0.1。",
+    "e2eProxyMs = rttP95 + jitterBufferP95，是应用层延迟代理值，不是声学端到端延迟。",
+    "真实回声消除需要两台物理设备/耳机，脚本只验证 getUserMedia 的 echoCancellation 约束是否生效。",
+    "sync.clockSkewMs：客户端与服务端时钟偏移估计误差；用 ping/pong 多样本取最小 RTT 样本 + EWMA 平滑。",
+    "sync.markerDriftMs：audio-marker 预定生效时刻与实际生效时刻之差的绝对值；>fail 触发重新校准与降级。",
+    "sync.stageActionLatencyMs：教师端动作发生到学生端舞台动作生效的端到端耗时（含 WS + 音频缓冲补偿）。",
+    "实时语音流没有进度条、不可 seek；需求中的 play/pause/拖动进度条映射为课件 playback 状态与标记队列的冻结/重锚。",
+    "手动微调 manualOffsetMs 叠加在自动校准结果上，按设备持久化；重置后回到纯自动校准。"
+  ]
+}
