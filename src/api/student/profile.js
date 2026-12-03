@@ -13,6 +13,16 @@ export function getMe() {
   return request.get('/api/v1/users/me')
 }
 
+/**
+ * ★ 2026-12-03 人物资料卡（学生 PC 端自有接口）
+ * GET /api/v1/stu/users/{userId}/profile —— 只返回公开字段，供点击头像展示：
+ * { userId, userName, nickName, avatar, sex, deptName, userRole, userNo,
+ *   realName, className, jobTitle, title, certStatus, bizStatus }
+ */
+export function getUserProfile(userId) {
+  return request.get(`/api/v1/stu/users/${userId}/profile`)
+}
+
 /** 表 2-6 修改密码 */
 export function changePassword(data) {
   return request.put('/api/v1/users/me/password', data)

@@ -24,6 +24,7 @@ import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import AppealDialog from '@/components/business/AppealDialog.vue'
+import UserProfileCard from '@/components/business/UserProfileCard.vue'
 import { homeworkList } from '@/api/student/homework'
 import { experimentList } from '@/api/student/lab'
 import { myCourses, courseContacts } from '@/api/student/course'
@@ -297,6 +298,17 @@ function gotoCourse() {
   if (!teacherCourse.value?.courseId) return
   teacherVisible.value = false
   router.push({ name: 'StuCourseDetail', params: { courseId: teacherCourse.value.courseId } })
+}
+
+/** 点击教师头像 / 教师行 → 人物资料卡（★ 2026-12-03） */
+const profileVisible = ref(false)
+const profileUserId = ref(null)
+const profileName = ref('')
+function openTeacherProfile(u) {
+  if (!u?.userId) return
+  profileUserId.value = u.userId
+  profileName.value = u.nickName || u.userName || teacherCourse.value?.teacherName || '教师'
+  profileVisible.value = true
 }
 
 /* ---------- 作业列表 + 筛选（不再拆分进行中/历史归档，全部作业同表展示） ---------- */
@@ -660,11 +672,19 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
     <AppealDialog v-model="appealVisible" :assignment-id="appealTarget?.assignmentId || 0"
       :title="appealTarget?.title || ''" @success="load" />
 
+    <!-- ★ 2026-12-03 头像资料卡（布置教师头像 / 教师行） -->
+    <UserProfileCard
+      v-model="profileVisible"
+      :user-id="profileUserId"
+      :name="profileName"
+    />
+
     <!-- ★ 2026-12-02 布置教师：课程 + 任课老师信息 -->
     <el-dialog v-model="teacherVisible" title="课程与任课教师" width="520px">
       <div v-loading="teacherLoading">
         <div class="teacher-head">
-          <span class="teacher-avatar">{{ (teacherCourse?.teacherName || '师').slice(0, 1) }}</span>
+          <span class="teacher-avatar avatar-clickable" title="查看教师资料"
+            @click="openTeacherProfile(teacherUsers[0])">{{ (teacherCourse?.teacherName || '师').slice(0, 1) }}</span>
           <div>
             <div class="teacher-name">{{ teacherCourse?.teacherName || '未指定教师' }}</div>
             <div class="small muted">{{ teacherCourse?.taskType }}「{{ teacherCourse?.taskTitle }}」的布置教师</div>
@@ -679,7 +699,8 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
         <div class="card-title mt16 mb8">任课教师账号</div>
         <div v-if="teacherUsers.length" class="teacher-list">
           <div v-for="u in teacherUsers" :key="u.userId" class="teacher-row">
-            <span class="teacher-badge">师</span>
+            <span class="teacher-badge avatar-clickable" title="查看教师资料"
+              @click="openTeacherProfile(u)">师</span>
             <span>{{ u.nickName || u.userName }}</span>
             <span class="small muted">{{ u.userName }}</span>
           </div>
@@ -757,6 +778,7 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
 .hw-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .mobile-only { display: none; }
 .teacher-link { font-size: 12.5px; }
+.avatar-clickable { cursor: pointer; }
 .muted { color: var(--ink-500); }
 .card-title { font-size: 13.5px; font-weight: 700; color: var(--ink-900); }
 .mb8 { margin-bottom: 8px; }

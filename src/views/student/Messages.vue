@@ -25,6 +25,7 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import EmptyState from '@/components/base/EmptyState.vue'
 import ReportDialog from '@/components/business/ReportDialog.vue'
+import UserProfileCard from '@/components/business/UserProfileCard.vue'
 import Notice from './Notice.vue'
 import Support from '@/views/shared/Support.vue'
 import { useUserStore } from '@/store/user'
@@ -150,6 +151,19 @@ function avatarOf(m) {
 
 const unreadTotal = () => msgStore.total
 const shownConvs = computed(() => convs.value.filter((x) => !kw.value || x.name.includes(kw.value)))
+
+/* ★ 2026-12-03 点头像看资料卡：消息气泡头像 / 群成员头像 */
+const profileVisible = ref(false)
+const profileUserId = ref(null)
+const profileName = ref('')
+const profileAvatar = ref('')
+function openProfile(userId, name, avatar) {
+  if (!userId || String(userId) === String(myId.value)) return
+  profileUserId.value = userId
+  profileName.value = String(name || '').trim()
+  profileAvatar.value = avatar || ''
+  profileVisible.value = true
+}
 
 /** 后端时间 → 列表用短时间：今天 14:20 / 昨天 / 10/08 */
 function fmtTime(t) {
@@ -1708,8 +1722,10 @@ onUnmounted(() => {
               <!-- ★ 2026-11-12 每条消息都带头像（此前连续消息只显示第一条，用户反馈「第二条没头像」）。
                    有图片走图片，加载失败/无头像回退姓名首字；自己用真实头像，对方用该条消息发送人头像。 -->
               <span
-                class="avatar"
+                class="avatar avatar-clickable"
                 :class="{ 'has-img': avatarSrcFor('msg' + (m.id || i), avatarOf(m)) }"
+                :title="m.who === 'me' ? '我的头像' : `查看 ${m.sender || '对方'} 的资料`"
+                @click.stop="openProfile(m.senderId, m.sender, avatarOf(m))"
               >
                 <img
                   v-if="avatarSrcFor('msg' + (m.id || i), avatarOf(m))"
@@ -1901,6 +1917,14 @@ onUnmounted(() => {
     <!-- ★ 2026-12-02 在线客服：内嵌为消息中心页签，不再跳独立页面 -->
     <Support v-else :embedded="true" />
 
+    <!-- ★ 2026-12-03 头像资料卡（会话头像 / 群成员头像） -->
+    <UserProfileCard
+      v-model="profileVisible"
+      :user-id="profileUserId"
+      :name="profileName"
+      :avatar-url="profileAvatar"
+    />
+
     <!-- ★ 2026-11-13 聊天图片大图预览（点缩略图打开，点遮罩关闭） -->
     <el-image-viewer
       v-if="imageViewer"
@@ -1936,12 +1960,15 @@ onUnmounted(() => {
           <div v-for="m in members" :key="m.userId" class="mem-row">
             <img
               v-if="memAvatar(m)"
-              class="avatar sm"
+              class="avatar sm avatar-clickable"
               :src="memAvatar(m)"
               alt=""
+              title="查看资料"
               @error="onMemAvatarError(m)"
+              @click.stop="openProfile(m.userId, m.name, memAvatar(m))"
             />
-            <span v-else class="avatar sm">{{ String(m.name || '?').slice(0, 1) }}</span>
+            <span v-else class="avatar sm avatar-clickable" title="查看资料"
+              @click.stop="openProfile(m.userId, m.name, '')">{{ String(m.name || '?').slice(0, 1) }}</span>
             <span class="mem-name">{{ m.name }}</span>
             <el-tag v-if="m.role === 'owner'" size="small" type="warning" effect="light">{{ roleTag(m.role) }}</el-tag>
             <el-tag v-else-if="m.role === 'admin'" size="small" type="info" effect="light">{{ roleTag(m.role) }}</el-tag>
@@ -2220,6 +2247,7 @@ onUnmounted(() => {
 .msg-page :deep(.page-head) {
   flex: none;
 }
+.avatar-clickable { cursor: pointer; }
 .chat-wrap {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr); /* ★ minmax(0,1fr) 允许第二列收缩到 0，防止超宽内容撑破列宽裁掉发送框 */
