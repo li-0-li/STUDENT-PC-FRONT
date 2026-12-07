@@ -1,13 +1,18 @@
 <script setup>
 /**
- * 人物资料卡（★ 2026-12-03 新增）
+ * 人物资料卡（★ 2026-12-03 新增，2026-12-07 按设计稿重做）
  *
  * 点击会话头像 / 群成员头像 / 作业实验布置教师头像后弹出。
  * 数据来自学生 PC 端自有接口 GET /api/v1/stu/users/{userId}/profile，
- * 只展示公开字段，不返回手机号、邮箱、身份证。
+ * 字段全部来自现有数据库：头像、昵称、学号、学院、专业、班级、手机号、角色。
+ *
+ * 「发信息」会直接创建/复用一对一会话，并跳到消息中心打开该会话。
  */
 import { ref, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getUserProfile } from '@/api/student/profile'
+import { createConversation } from '@/api/student/message'
 import { resolveAvatarUrl } from '@/utils/media'
 
 const props = defineProps({
@@ -18,10 +23,12 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 
+const router = useRouter()
 const profile = ref(null)
 const loading = ref(false)
 const failed = ref(false)
 const imgFailed = ref(false)
+const sending = ref(false)
 
 const visible = computed({
   get: () => props.modelValue,
@@ -30,14 +37,8 @@ const visible = computed({
 const displayName = computed(() => profile.value?.nickName || props.name || '平台用户')
 const displayAvatar = computed(() => imgFailed.value ? '' : resolveAvatarUrl(profile.value?.avatar || props.avatarUrl || ''))
 const initial = computed(() => String(displayName.value || '?').slice(0, 1))
-const roleText = computed(() => {
-  const r = profile.value?.userRole
-  return r === 'teacher' ? '教师' : r === 'student' ? '学生' : '平台用户'
-})
-const sexText = computed(() => {
-  const s = String(profile.value?.sex ?? '')
-  return s === '1' ? '男' : s === '0' ? '女' : '—'
-})
+const roleText = computed(() => (profile.value?.userRole === 'teacher' ? '教师' : '成员'))
+const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '—' : String(v))
 
 watch(() => props.modelValue, (open) => {
   if (open) load()
@@ -57,56 +58,83 @@ async function load() {
     loading.value = false
   }
 }
+
+/** 发信息：创建/复用一对一会话 → 跳消息中心并打开该会话 */
+async function sendMessage() {
+  if (!props.userId || sending.value) return
+  sending.value = true
+  try {
+    const r = await createConversation({ targetUserId: props.userId, convType: 'direct' })
+    visible.value = false
+    await router.push({ name: 'StuMessages', query: { conv: r?.conversationId || '' } })
+  } catch {
+    ElMessage.error('发起会话失败，请稍后重试')
+  } finally {
+    sending.value = false
+  }
+}
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="人物资料" width="420px" class="profile-card">
-    <div v-loading="loading">
-      <div class="pc-head">
-        <span class="pc-avatar">
-          <img v-if="displayAvatar" :src="displayAvatar" alt="" @error="imgFailed = true" />
-          <template v-else>{{ initial }}</template>
-        </span>
-        <div class="pc-id">
-          <div class="pc-name">{{ displayName }}</div>
-          <div class="pc-sub">
-            <el-tag size="small" effect="light" :type="roleText === '教师' ? 'success' : 'info'">
-              {{ roleText }}
-            </el-tag>
-            <span v-if="profile?.userNo" class="small muted">{{ profile.userNo }}</span>
-          </div>
-        </div>
+  <el-dialog
+    v-model="visible"
+    class="profile-card"
+    width="400px"
+    :show-header="false"
+    align-center
+    :close-on-click-modal="true"
+  >
+    <div v-loading="loading" class="pc-body">
+      <div class="pc-avatar" :class="{ 'no-img': !displayAvatar }">
+        <img v-if="displayAvatar" :src="displayAvatar" alt="" @error="imgFailed = true" />
+        <template v-else>{{ initial }}</template>
       </div>
 
-      <el-descriptions :column="2" size="small" border class="pc-desc">
-        <el-descriptions-item label="真实姓名">{{ profile?.realName || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="性别">{{ sexText }}</el-descriptions-item>
-        <el-descriptions-item label="学院 / 部门">{{ profile?.deptName || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="班级">{{ profile?.className || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="职称 / 头衔">{{ profile?.jobTitle || profile?.title || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="认证状态">
-          {{ profile?.certStatus === 'certified' ? '已认证' : (profile?.certStatus || '—') }}
-        </el-descriptions-item>
-      </el-descriptions>
+      <div class="pc-name">{{ displayName }}</div>
 
-      <div v-if="failed" class="small muted pc-tip">资料加载失败，当前仅显示会话中的昵称</div>
-      <div v-else-if="!profile && !loading" class="small muted pc-tip">暂无更多公开资料</div>
+      <div class="pc-info">
+        <div>学号 {{ dash(profile?.userNo) }}</div>
+        <div>学院 {{ dash(profile?.deptName) }}</div>
+        <div>专业 {{ dash(profile?.majorName) }}</div>
+        <div>班级 {{ dash(profile?.className) }}</div>
+        <div>手机号 {{ dash(profile?.phone) }}</div>
+        <div>角色 {{ profile ? roleText : '成员' }}</div>
+      </div>
+
+      <div v-if="failed" class="pc-tip">资料加载失败，仅显示会话中的昵称</div>
+
+      <el-button class="pc-send" type="primary" :loading="sending" @click="sendMessage">
+        发信息
+      </el-button>
     </div>
-    <template #footer>
-      <el-button @click="visible = false">关闭</el-button>
-    </template>
   </el-dialog>
 </template>
 
 <style scoped>
-.pc-head { display: flex; align-items: center; gap: 14px; padding: 4px 0 16px; }
-.pc-avatar { flex: none; width: 58px; height: 58px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--brand-600); color: #fff; font-size: 22px; font-weight: 700; }
+.profile-card :deep(.el-dialog__body) { padding: 0; }
+.profile-card { border-radius: 24px; overflow: hidden; }
+.pc-body { padding: 38px 28px 34px; text-align: center; }
+.pc-avatar {
+  width: 86px; height: 86px; margin: 0 auto 16px; border-radius: 50%;
+  overflow: hidden; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 0 0 4px #fff, 0 2px 12px rgba(15, 23, 42, .12);
+  background: #fff;
+}
 .pc-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.pc-id { min-width: 0; }
-.pc-name { font-size: 17px; font-weight: 700; color: var(--ink-900); }
-.pc-sub { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.pc-desc { margin-top: 4px; }
-.pc-tip { margin-top: 12px; }
-.small { font-size: 12px; }
-.muted { color: var(--ink-500); }
+.pc-avatar.no-img { background: var(--brand-600); color: #fff; font-size: 32px; font-weight: 700; }
+.pc-name { font-size: 22px; font-weight: 700; color: #16233a; margin-bottom: 18px; }
+.pc-info { font-size: 14px; line-height: 2; color: #8a94a6; }
+.pc-info > div { white-space: nowrap; }
+.pc-tip { font-size: 12px; color: #e11d48; margin-top: 10px; }
+.pc-send {
+  margin-top: 22px; width: 88px; height: 36px; padding: 0;
+  border-radius: 8px; background: #0d9488; border-color: #0d9488;
+  color: #fff; font-size: 14px; font-weight: 600;
+}
+.pc-send:hover, .pc-send:focus { background: #0f766e; border-color: #0f766e; }
+</style>
+
+<style>
+/* el-dialog 传送到 body，scoped 选择器不生效，这里用全局类隐藏关闭叉 */
+.profile-card .el-dialog__headerbtn { display: none; }
 </style>

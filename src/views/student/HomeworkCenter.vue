@@ -306,6 +306,7 @@ const profileUserId = ref(null)
 const profileName = ref('')
 function openTeacherProfile(u) {
   if (!u?.userId) return
+  teacherVisible.value = false
   profileUserId.value = u.userId
   profileName.value = u.nickName || u.userName || teacherCourse.value?.teacherName || '教师'
   profileVisible.value = true
@@ -347,9 +348,12 @@ function applyFilter(rows) {
   if (kw) ls = ls.filter((r) => String(r.title || '').toLowerCase().includes(kw))
   return ls
 }
+/** ★ 2026-12-04 缺陷20：页签数 / 汇总卡 / 列表统一基于「当前筛选结果」 */
+const filteredHomework = computed(() => applyFilter(visibleHomework.value))
+const filteredLabs = computed(() => applyLabFilter(allLabs.value))
 /** 计算当前页签的过滤结果 + 排序 + 分页 */
 const filtered = computed(() => {
-  const rows = tab.value === 'lab' ? applyLabFilter(allLabs.value) : applyFilter(visibleHomework.value)
+  const rows = tab.value === 'lab' ? filteredLabs.value : filteredHomework.value
   return [...rows].sort(compareRows)
 })
 const paged = computed(() => filtered.value.slice((pageNum.value - 1) * pageSize.value, pageNum.value * pageSize.value))
@@ -386,16 +390,16 @@ function applyLabFilter(rows) {
   return ls
 }
 
-/** 统计卡基于全部可见作业（含已截止/已归档），与下方作业表格数据一致 */
+/** ★ 2026-12-04 缺陷20：统计卡基于当前筛选结果，与页签数、下方列表三者一致 */
 const counts = computed(() => ({
-  homework: visibleHomework.value.length,
-  lab: allLabs.value.length,
+  homework: filteredHomework.value.length,
+  lab: filteredLabs.value.length,
   // 待提交只算截止未到的；已截止未交归到「已截止」，不计入待提交
-  todo: visibleHomework.value.filter((r) => (!r.myStatus || r.myStatus === 'draft') && !isDone(r) && !isOverdue(r)).length,
-  overdue: visibleHomework.value.filter((r) => (!r.myStatus || r.myStatus === 'draft') && !isDone(r) && isOverdue(r)).length,
-  doing: visibleHomework.value.filter((r) => ['submitted', 'queued', 'grading', 'manual'].includes(r.myStatus)).length,
-  done: visibleHomework.value.filter((r) => isDone(r)).length,
-  week: visibleHomework.value.filter((r) => {
+  todo: filteredHomework.value.filter((r) => (!r.myStatus || r.myStatus === 'draft') && !isDone(r) && !isOverdue(r)).length,
+  overdue: filteredHomework.value.filter((r) => (!r.myStatus || r.myStatus === 'draft') && !isDone(r) && isOverdue(r)).length,
+  doing: filteredHomework.value.filter((r) => ['submitted', 'queued', 'grading', 'manual'].includes(r.myStatus)).length,
+  done: filteredHomework.value.filter((r) => isDone(r)).length,
+  week: filteredHomework.value.filter((r) => {
     const ms = deadlineMeta(r).ms
     return ms > 0 && ms <= 7 * 86400000 && !isDone(r)
   }).length
@@ -407,11 +411,11 @@ const labCounts = computed(() => {
     return !['graded', 'finished', 'submitted', 'revision'].includes(lab)
   }
   return {
-    todo: allLabs.value.filter((r) => unfinished(r) && !isOverdue(r)).length,
-    overdue: allLabs.value.filter((r) => unfinished(r) && isOverdue(r)).length,
-    doing: allLabs.value.filter((r) => String(r.subStatus || '').toLowerCase() === 'submitted').length,
-    done: allLabs.value.filter((r) => ['graded', 'finished'].includes(String(r.subStatus || '').toLowerCase())).length,
-    week: allLabs.value.filter((r) => {
+    todo: filteredLabs.value.filter((r) => unfinished(r) && !isOverdue(r)).length,
+    overdue: filteredLabs.value.filter((r) => unfinished(r) && isOverdue(r)).length,
+    doing: filteredLabs.value.filter((r) => String(r.subStatus || '').toLowerCase() === 'submitted').length,
+    done: filteredLabs.value.filter((r) => ['graded', 'finished'].includes(String(r.subStatus || '').toLowerCase())).length,
+    week: filteredLabs.value.filter((r) => {
       const ms = deadlineMeta(r).ms
       return ms > 0 && ms <= 7 * 86400000 && unfinished(r)
     }).length

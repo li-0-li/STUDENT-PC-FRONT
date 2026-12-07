@@ -19,10 +19,10 @@ const router = useRouter()
  * 3-4 节长期显示 10:25，而管理端配置是 10:10。）
  */
 const FALLBACK_PERIODS = [
-  { no: '1-2', label: '1-2 节', time: '08:30-10:05' },
-  { no: '3-4', label: '3-4 节', time: '10:25-12:00' },
-  { no: '5-6', label: '5-6 节', time: '14:00-15:35' },
-  { no: '7-8', label: '7-8 节', time: '15:55-17:30' },
+  { no: '1-2', label: '1-2 节', time: '08:00-09:50' },
+  { no: '3-4', label: '3-4 节', time: '10:10-12:00' },
+  { no: '5-6', label: '5-6 节', time: '14:30-16:20' },
+  { no: '7-8', label: '7-8 节', time: '16:40-18:30' },
   { no: '9-10', label: '晚 9-10 节', time: '19:00-20:35' }
 ]
 const PERIODS = ref(FALLBACK_PERIODS.map((p) => ({ ...p })))
@@ -40,16 +40,40 @@ function toPeriodRow(d) {
 
 /** 节次作息：管理端主数据优先，失败静默保留兜底 */
 async function loadPeriods() {
-  try {
-    const list = await periodDict()
-    const arr = (Array.isArray(list) ? list : list?.list || []).map(toPeriodRow).filter(Boolean)
-    if (!arr.length) return
-    const sameRows = arr.length === PERIODS.value.length
-    PERIODS.value = arr
-    if (!sameRows) grid.value = emptyGrid()
-  } catch (e) {
-    /* 接口不可用：沿用内置作息 */
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const list = await periodDict()
+      const arr = (Array.isArray(list) ? list : list?.list || []).map(toPeriodRow).filter(Boolean)
+      if (!arr.length) return
+      const sameRows = arr.length === PERIODS.value.length
+      PERIODS.value = arr
+      if (!sameRows) grid.value = emptyGrid()
+      return
+    } catch (e) {
+      /* 首屏偶发失败：短暂重试一次，再失败才用兜底作息 */
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 600))
+    }
   }
+}
+
+/**
+ * ★ 2026-12-07 缺陷27：课表 periodNo 与节次行匹配兼容两种写法。
+ * class_period 下发的是「1-2」这种区间，排课接口有时给单个节次号「1」「3」，
+ * 之前只做字符串全等匹配，首屏节次配置晚到/失败时全部匹配不上 → 整张课表空白。
+ */
+function periodIndex(periodNo) {
+  const raw = String(periodNo ?? '').trim()
+  if (!raw) return -1
+  const exact = PERIODS.value.findIndex((p) => String(p.no) === raw)
+  if (exact >= 0) return exact
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return -1
+  return PERIODS.value.findIndex((p) => {
+    const m = String(p.no).match(/^(\d+)\s*-\s*(\d+)$/)
+    if (!m) return false
+    const a = Number(m[1]); const b = Number(m[2])
+    return n >= a && n <= b
+  })
 }
 const DAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const MON = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']
@@ -130,7 +154,7 @@ async function load() {
     const arr = Array.isArray(list) ? list : list?.list || []
     const g = emptyGrid()
     arr.forEach((s) => {
-      const pi = PERIODS.value.findIndex((p) => p.no === String(s.periodNo || ''))
+      const pi = periodIndex(s.periodNo)
       const di = (Number(s.weekday) || 1) - 1
       if (pi >= 0 && di >= 0 && di < 7) {
         const room = s.classroomName || '—'

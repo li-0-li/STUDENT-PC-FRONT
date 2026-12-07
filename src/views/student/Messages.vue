@@ -1543,6 +1543,12 @@ async function load() {
 let metaTimer = null
 onMounted(async () => {
   await load()
+  // ★ 2026-12-07 人物资料卡「发信息」：/?conv=会话id 直达并打开该会话
+  const targetConv = String(route.query.conv || '')
+  if (targetConv) {
+    const c = convs.value.find((x) => String(x.id) === targetConv)
+    if (c) await pickConv(c)
+  }
   scrollBottom()
   // ★ 2026-11-20 点亮已收藏消息的星标（失败静默，不影响聊天）
   loadFavIds()
