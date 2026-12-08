@@ -498,6 +498,9 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
   <div v-loading="loading">
     <PageHeader title="作业中心" desc="作业、实验与成绩统一入口，字段与状态口径对齐教师端作业管理">
       <template #actions>
+        <el-button size="small" @click="router.push({ name: 'StuCourseDesigns' })">
+          <BaseIcon name="file-text" :size="14" />课程设计
+        </el-button>
         <el-button size="small" @click="router.push({ name: 'StuGrades' })">
           <BaseIcon name="bar-chart-3" :size="14" />成绩单
         </el-button>
@@ -508,28 +511,36 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
       </template>
     </PageHeader>
 
-    <el-alert v-if="offline" class="mb16" type="warning" :closable="false" show-icon
-      title="未取到作业数据" description="请确认：① 后端已启动 ② 接口 GET /api/v1/assignments 可用" />
+    <el-alert
+      v-if="offline" class="mb16" type="warning" :closable="false" show-icon
+      title="未取到作业数据" description="请确认：① 后端已启动 ② 接口 GET /api/v1/assignments 可用"
+    />
 
     <!-- 筛选栏（教师端同款：放在页面顶部、列表卡片外；课程 / 状态 / 标题，标题前端本地过滤） -->
     <div class="filter-card" role="search" aria-label="作业筛选">
       <el-form :inline="true" size="small" class="filter-form" @submit.prevent>
         <el-form-item label="课程">
-          <el-select v-model="query.courseId" placeholder="全部课程" style="width: 200px"
-            aria-label="按课程筛选" @change="reload">
+          <el-select
+            v-model="query.courseId" placeholder="全部课程" style="width: 200px"
+            aria-label="按课程筛选" @change="reload"
+          >
             <el-option label="全部课程" :value="0" />
             <el-option v-for="c in courseOptions" :key="c.courseId" :label="c.courseName" :value="c.courseId" />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="query.status" clearable placeholder="全部状态" style="width: 160px"
-            aria-label="按状态筛选" @change="reload">
+          <el-select
+            v-model="query.status" clearable placeholder="全部状态" style="width: 160px"
+            aria-label="按状态筛选" @change="reload"
+          >
             <el-option v-for="s in STATUS_OPTIONS" :key="s.v" :label="s.l" :value="s.v" />
           </el-select>
         </el-form-item>
         <el-form-item label="标题">
-          <el-input v-model="query.keyword" clearable placeholder="按标题模糊搜索" style="width: 200px"
-            aria-label="按标题搜索" @keyup.enter="reload" />
+          <el-input
+            v-model="query.keyword" clearable placeholder="按标题模糊搜索" style="width: 200px"
+            aria-label="按标题搜索" @keyup.enter="reload"
+          />
         </el-form-item>
       </el-form>
       <div class="filter-actions">
@@ -551,8 +562,10 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
     <section v-if="upcoming.length && tab === 'homework'" class="deadline-strip">
       <div class="strip-title"><BaseIcon name="clock" :size="14" /><span>最近截止</span></div>
       <div class="strip-list">
-        <button v-for="r in upcoming" :key="r.assignmentId" type="button" class="deadline-chip"
-          :class="'tone-' + deadlineMeta(r).cls" @click="open(r)">
+        <button
+          v-for="r in upcoming" :key="r.assignmentId" type="button" class="deadline-chip"
+          :class="'tone-' + deadlineMeta(r).cls" @click="open(r)"
+        >
           <span class="dl-name">{{ r.title }}</span>
           <span class="teaching-deadline" :class="'is-' + deadlineMeta(r).cls">{{ deadlineMeta(r).text }}</span>
         </button>
@@ -563,8 +576,10 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
       <!-- 页签：作业 / 实验（全部作业同表展示，不再拆分进行中/历史归档） -->
       <div class="tabs">
         <div class="tabs-left">
-          <span v-for="t in [{v:'homework',l:'作业',n:counts.homework},{v:'lab',l:'实验',n:counts.lab}]"
-            :key="t.v" class="tab" :class="{ active: tab === t.v }" @click="switchTab(t.v)">
+          <span
+            v-for="t in [{v:'homework',l:'作业',n:counts.homework},{v:'lab',l:'实验',n:counts.lab}]"
+            :key="t.v" class="tab" :class="{ active: tab === t.v }" @click="switchTab(t.v)"
+          >
             {{ t.l }} <span class="cnt">{{ t.n }}</span>
           </span>
         </div>
@@ -573,22 +588,26 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
 
       <!-- 桌面端表格（教师端同款列：作业 / 状态 / 截止 / 得分 / 操作） -->
       <div class="desktop-only">
-        <el-table v-if="paged.length" :data="paged" :row-key="(r) => r.assignmentId || r.taskId" border size="small"
-          class="hw-table" @row-click="open">
+        <el-table
+          v-if="paged.length" :data="paged" :row-key="(r) => r.assignmentId || r.taskId" border size="small"
+          class="hw-table" @row-click="open"
+        >
           <el-table-column label="作业 / 实验" min-width="260">
             <template #default="s">
               <div class="hw-title link-title" @click.stop="open(s.row)">{{ s.row.title }}</div>
-              <div class="hw-sub" v-if="tab !== 'lab'">
+              <div v-if="tab !== 'lab'" class="hw-sub">
                 {{ assignTypeLabel(s.row.assignType) }} · {{ s.row.courseName || s.row.weekNum ? (s.row.courseName + (s.row.weekNum ? ' · 第' + s.row.weekNum + '周' : '')) : '—' }}
               </div>
-              <div class="hw-sub" v-else>{{ s.row.courseName || '—' }}</div>
+              <div v-else class="hw-sub">{{ s.row.courseName || '—' }}</div>
             </template>
           </el-table-column>
           <!-- ★ 2026-12-02 布置教师：点击查看课程与任课老师信息 -->
           <el-table-column label="布置教师" width="124" align="center">
             <template #default="s">
-              <el-link v-if="teacherOf(s.row)" type="primary" :underline="false" class="teacher-link"
-                @click.stop="openTeacher(s.row)">
+              <el-link
+                v-if="teacherOf(s.row)" type="primary" :underline="false" class="teacher-link"
+                @click.stop="openTeacher(s.row)"
+              >
                 <BaseIcon name="user" :size="12" />{{ teacherOf(s.row) }}
               </el-link>
               <span v-else class="muted">—</span>
@@ -657,10 +676,18 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
           </div>
           <div class="hw-card-foot">
             <span class="small muted">截止 {{ fmt(r.deadline) }}</span>
-            <el-button v-if="tab !== 'lab' && isOverdue(r) && !hasSubmission(r) && canMakeUp(r)"
-              size="small" type="primary" @click.stop="open(r, 'answer')">去补交</el-button>
-            <el-button v-else-if="tab === 'lab' && isOverdue(r) && !hasLabSubmission(r) && canMakeUp(r)"
-              size="small" type="primary" @click.stop="open(r, 'makeup')">去补交</el-button>
+            <el-button
+              v-if="tab !== 'lab' && isOverdue(r) && !hasSubmission(r) && canMakeUp(r)"
+              size="small" type="primary" @click.stop="open(r, 'answer')"
+            >
+              去补交
+            </el-button>
+            <el-button
+              v-else-if="tab === 'lab' && isOverdue(r) && !hasLabSubmission(r) && canMakeUp(r)"
+              size="small" type="primary" @click.stop="open(r, 'makeup')"
+            >
+              去补交
+            </el-button>
             <el-button v-else-if="tab !== 'lab' && canAppeal(r)" size="small" @click.stop="openAppeal(r)">申诉</el-button>
           </div>
         </div>
@@ -668,13 +695,17 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
 
       <el-empty v-if="!paged.length && !loading" description="暂无记录" />
       <div v-if="total > pageSize" class="pager">
-        <el-pagination v-model:current-page="pageNum" v-model:page-size="pageSize" background
-          layout="total, sizes, prev, pager, next" :total="total" :page-sizes="[10, 20, 50]" />
+        <el-pagination
+          v-model:current-page="pageNum" v-model:page-size="pageSize" background
+          layout="total, sizes, prev, pager, next" :total="total" :page-sizes="[10, 20, 50]"
+        />
       </div>
     </el-card>
 
-    <AppealDialog v-model="appealVisible" :assignment-id="appealTarget?.assignmentId || 0"
-      :title="appealTarget?.title || ''" @success="load" />
+    <AppealDialog
+      v-model="appealVisible" :assignment-id="appealTarget?.assignmentId || 0"
+      :title="appealTarget?.title || ''" @success="load"
+    />
 
     <!-- ★ 2026-12-03 头像资料卡（布置教师头像 / 教师行） -->
     <UserProfileCard
@@ -687,8 +718,10 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
     <el-dialog v-model="teacherVisible" title="课程与任课教师" width="520px">
       <div v-loading="teacherLoading">
         <div class="teacher-head">
-          <span class="teacher-avatar avatar-clickable" title="查看教师资料"
-            @click="openTeacherProfile(teacherUsers[0])">{{ (teacherCourse?.teacherName || '师').slice(0, 1) }}</span>
+          <span
+            class="teacher-avatar avatar-clickable" title="查看教师资料"
+            @click="openTeacherProfile(teacherUsers[0])"
+          >{{ (teacherCourse?.teacherName || '师').slice(0, 1) }}</span>
           <div>
             <div class="teacher-name">{{ teacherCourse?.teacherName || '未指定教师' }}</div>
             <div class="small muted">{{ teacherCourse?.taskType }}「{{ teacherCourse?.taskTitle }}」的布置教师</div>
@@ -703,8 +736,10 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
         <div class="card-title mt16 mb8">任课教师账号</div>
         <div v-if="teacherUsers.length" class="teacher-list">
           <div v-for="u in teacherUsers" :key="u.userId" class="teacher-row">
-            <span class="teacher-badge avatar-clickable" title="查看教师资料"
-              @click="openTeacherProfile(u)">师</span>
+            <span
+              class="teacher-badge avatar-clickable" title="查看教师资料"
+              @click="openTeacherProfile(u)"
+            >师</span>
             <span>{{ u.nickName || u.userName }}</span>
             <span class="small muted">{{ u.userName }}</span>
           </div>

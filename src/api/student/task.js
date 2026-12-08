@@ -1,10 +1,10 @@
 /**
  * 学生端 · 我的任务（新 UI 侧栏③，stu-pc 模块自有接口）
  *
- * GET /api/v1/stu/tasks?taskType=homework|experiment
- * 作业（assignment）与实验报告（experiment_task）两源合并、按截止时间升序。
+ * GET /api/v1/stu/tasks?taskType=homework|course_design|experiment
+ * 作业（assignment，含 course_design 分支）与实验报告（experiment_task）合并、按截止时间升序。
  * 返回（Result 信封解包后）：
- *   [{ taskType:'homework'|'experiment', taskRefId, courseId, courseName, title,
+ *   [{ taskType:'homework'|'course_design'|'experiment', taskRefId, courseId, courseName, title,
  *      weekNum, deadline, submitStatus(null=未提交/draft/submitted/graded/finished),
  *      score }]
  */

@@ -141,7 +141,9 @@ function statusOf(t) {
 const typeTag = (t) =>
   t.taskType === 'experiment'
     ? { text: '实验', cls: 't-exp' }
-    : { text: '作业', cls: 't-hw' }
+    : t.taskType === 'course_design'
+      ? { text: '课程设计', cls: 't-exp' }
+      : { text: '作业', cls: 't-hw' }
 
 const fmt = (s) => {
   if (!s) return '—'
@@ -183,7 +185,9 @@ async function load() {
 
 /** 行点击：作业 → 作答页；实验 → 实验报告页（旧路由保留可达） */
 function openTask(t) {
-  if (t.taskType === 'experiment') {
+  if (t.taskType === 'course_design') {
+    router.push({ name: 'StuCourseDesignDetail', params: { designId: t.taskRefId } })
+  } else if (t.taskType === 'experiment') {
     router.push({ name: 'StuLabDetail', params: { taskId: t.taskRefId } })
   } else {
     // ★ 2026-10-19 按状态分流（参考学习通）：已提交/已批改 → 作业详情；未提交 → 作答页

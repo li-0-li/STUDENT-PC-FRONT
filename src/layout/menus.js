@@ -139,7 +139,7 @@ export const STUDENT_NAV = [
     label: '任务',
     icon: 'clipboard-list',
     path: '/student/tasks',
-    children: ['tasks', 'homework', 'lab', 'practice', 'grades', 'weekly-report']
+    children: ['tasks', 'homework', 'lab', 'course-design', 'practice', 'grades', 'weekly-report']
   },
   {
     id: 'messages',

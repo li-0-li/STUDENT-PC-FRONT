@@ -44,6 +44,24 @@ export default [
     meta: { menuId: 'tasks', title: '作业中心', branch: `${S}-task`, apis: ['3-5', 'stu-pc:task:list'] }
   },
   {
+    // ★ 2026-12-08 课程设计（教师端已发布/批阅，学生端补齐提交链路）
+    path: 'student/course-designs',
+    name: 'StuCourseDesigns',
+    component: v('CourseDesign'),
+    meta: { menuId: 'course-design', title: '课程设计', branch: `${S}-task`, apis: ['stu/course-designs'] }
+  },
+  {
+    path: 'student/course-design/:designId',
+    name: 'StuCourseDesignDetail',
+    component: v('CourseDesign'),
+    meta: {
+      title: '课程设计详情',
+      branch: `${S}-task`,
+      activeMenu: 'tasks',
+      apis: ['stu/course-designs/{designId}']
+    }
+  },
+  {
     path: 'student/messages',
     name: 'StuMessages',
     component: v('Messages'),
