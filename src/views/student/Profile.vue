@@ -16,7 +16,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
-import { getMe, updateProfile, changePassword, updateNotifyPref, cancelAccount } from '@/api/student/profile'
+import { getMe, changePassword, updateNotifyPref, cancelAccount } from '@/api/student/profile'
 import { getCertStatus, submitCertification, changeEmail, changePhone, sendBindCode, deviceList, kickDevice } from '@/api/student/account'
 import { uploadAvatar } from '@/api/student/profile'
 import AvatarCropper from '@/components/business/AvatarCropper.vue'
@@ -30,7 +30,6 @@ const userStore = useUserStore()
 const me = ref(null)
 const loaded = ref(false)
 const nickName = ref('')
-const loading = ref(false)
 
 const avatarText = computed(() => (nickName.value || '学').slice(0, 1))
 
@@ -125,26 +124,6 @@ async function onAvatarCropped(file) {
   } finally {
     avatarLoading.value = false
     cropFile.value = null
-  }
-}
-
-/* ---------------- 保存资料（昵称；邮箱走绑定弹窗、手机号走换绑弹窗） ---------------- */
-async function save() {
-  if (!nickName.value.trim()) {
-    ElMessage.warning('昵称不能为空')
-    return
-  }
-  loading.value = true
-  try {
-    await updateProfile({ nickName: nickName.value.trim() })
-    ElMessage.success('个人资料已保存')
-    await load()
-    // 顶栏昵称同步
-    userStore.fetchInfo().catch(() => {})
-  } catch {
-    // 失败原因由拦截器统一提示
-  } finally {
-    loading.value = false
   }
 }
 
@@ -416,10 +395,7 @@ onMounted(load)
               <span class="cam"><BaseIcon name="camera" :size="11" /></span>
             </span>
             <div style="flex: 1">
-              <div class="row" style="gap: 8px">
-                <el-input v-model="nickName" class="name-input" placeholder="设置昵称" />
-                <el-button :loading="loading" @click="save"><BaseIcon name="save" :size="14" />保存</el-button>
-              </div>
+              <el-input v-model="nickName" class="name-input" readonly title="实名认证姓名，不可自行修改" />
               <div class="small muted mt8">
                 {{ me?.roleGroup || '学生' }} ·
                 <template v-if="certified">{{ [cert?.deptName || me?.deptName, me?.className].filter(Boolean).join(' · ') || '已认证' }}</template>
