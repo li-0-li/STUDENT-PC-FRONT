@@ -2,8 +2,10 @@
 /**
  * 二维码扫描（摄像头）
  *
- * 对应《三级功能清单》· 我学的课 → 添加/退出课程 → 课程代码 / **二维码**加入课程。
- * 此前只有手输 6 位课程码，没有扫码入口。
+ * 对应《三级功能清单》· 我学的课 → 添加/退出课程 → 课程代码 / **二维码**加入课程；
+ * 课堂签到（扫码签到）复用同一套取流 + jsQR 解码逻辑，通过 mode 区分取什么内容：
+ *   · mode="course"（默认）识别 6 位课程码，兼容带 code 参数的链接；
+ *   · mode="raw"     原样回传二维码文本，签到场景即 signin_task.qr_token。
  *
  * 实现：getUserMedia 取摄像头 → 逐帧交给 jsQR 解码 → 命中后回调并关闭。
  * 注意：摄像头属 secure-context 能力，必须 https 或 localhost 才可用
@@ -13,7 +15,15 @@ import { ref, watch, onUnmounted, nextTick } from 'vue'
 import jsQR from 'jsqr'
 
 const props = defineProps({
-  modelValue: { type: Boolean, default: false }
+  modelValue: { type: Boolean, default: false },
+  /** 弹窗标题 */
+  title: { type: String, default: '扫码加入课程' },
+  /** 摄像头取景提示 */
+  hintText: { type: String, default: '将摄像头对准课程二维码' },
+  /** 识别口径：course 取课程码 / raw 原样回传 */
+  mode: { type: String, default: 'course' },
+  /** 底部说明文案 */
+  tip: { type: String, default: '课程码也可手动输入。摄像头需在 HTTPS 或 localhost 下可用。' }
 })
 const emit = defineEmits(['update:modelValue', 'detected'])
 
@@ -21,7 +31,7 @@ const videoRef = ref(null)
 const canvasRef = ref(null)
 const errorText = ref('')
 const starting = ref(false)
-const hint = ref('将摄像头对准课程二维码')
+const hint = ref(props.hintText)
 
 let stream = null
 let rafId = 0
@@ -47,10 +57,11 @@ function close() {
   emit('update:modelValue', false)
 }
 
-/** 从扫码结果里取出课程码：支持纯文本码，也支持带参数的链接 */
+/** 从扫码结果里取出要提交的值：raw 模式原样返回，course 模式取课程码 */
 function extractCode(raw) {
   const text = String(raw || '').trim()
   if (!text) return ''
+  if (props.mode === 'raw') return text
   // 6 位大写字母+数字（与手输规则一致）
   const direct = text.match(/^[A-Z0-9]{6}$/)
   if (direct) return direct[0]
@@ -80,12 +91,12 @@ function tick() {
         if (result?.data) {
           const code = extractCode(result.data)
           if (code) {
-            hint.value = `识别到课程码：${code}`
+            hint.value = props.mode === 'raw' ? '识别成功，正在签到…' : `识别到课程码：${code}`
             emit('detected', code)
             close()
             return
           }
-          hint.value = '二维码内容不是有效课程码，请对准课程二维码'
+          hint.value = props.mode === 'raw' ? '二维码内容为空，请重新对准' : '二维码内容不是有效课程码，请对准课程二维码'
         }
       } catch {
         // 单帧解码失败忽略，继续下一帧
@@ -114,7 +125,7 @@ async function startCamera() {
     if (!video) return
     video.srcObject = stream
     await video.play().catch(() => {})
-    hint.value = '将摄像头对准课程二维码'
+    hint.value = props.hintText
     if (rafId) cancelAnimationFrame(rafId)
     rafId = requestAnimationFrame(tick)
   } catch (e) {
@@ -144,7 +155,7 @@ onUnmounted(stopCamera)
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="扫码加入课程"
+    :title="title"
     width="420px"
     :close-on-click-modal="false"
     @update:model-value="(v) => (v ? null : close())"
@@ -158,7 +169,7 @@ onUnmounted(stopCamera)
       <div v-if="errorText" class="scan-err">{{ errorText }}</div>
       <div v-else class="scan-hint">{{ hint }}</div>
       <div class="scan-tip">
-        课程码也可手动输入。摄像头需在 HTTPS 或 localhost 下可用。
+        {{ tip }}
       </div>
     </div>
 
