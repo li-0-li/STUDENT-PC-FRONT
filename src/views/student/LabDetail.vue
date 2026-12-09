@@ -99,6 +99,11 @@ async function load() {
       courseName: raw.courseName,
       objective: raw.objective || '',
       guide: raw.guide || '',
+      weekNum: raw.weekNum ?? null,
+      materials: raw.materials || '',
+      scoreRubric: raw.scoreRubric || '',
+      reportTemplate: raw.reportTemplate || '',
+      principle: raw.principle || '',
       deadline: raw.deadline,
       startTime: raw.startTime,
       totalScore: raw.totalScore,
@@ -118,6 +123,16 @@ async function load() {
     notFound.value = true
   } finally {
     loading.value = false
+  }
+}
+
+function prettyJson(raw) {
+  if (!raw) return '—'
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return JSON.stringify(parsed, null, 2)
+  } catch {
+    return String(raw)
   }
 }
 
@@ -337,6 +352,7 @@ onMounted(init)
         </template>
         <el-descriptions :column="3" size="small" border>
           <el-descriptions-item label="课程">{{ task.courseName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="实验周次">{{ task.weekNum ? `第 ${task.weekNum} 周` : '—' }}</el-descriptions-item>
           <el-descriptions-item label="截止时间">{{ deadlineText(task.deadline) }}</el-descriptions-item>
           <el-descriptions-item label="总分">{{ task.totalScore != null ? task.totalScore : '—' }}</el-descriptions-item>
           <el-descriptions-item label="提交时间">{{ fmtFull(detail?.submitTime || task?.submitTime) }}</el-descriptions-item>
@@ -354,6 +370,18 @@ onMounted(init)
           <el-descriptions-item label="允许逾期">{{ task.allowLate ? '是' : '否' }}</el-descriptions-item>
           <el-descriptions-item label="实验要求" :span="3">
             <div class="pre-wrap">{{ task.objective || '该实验任务未填写要求说明' }}</div>
+          </el-descriptions-item>
+          <el-descriptions-item label="实验原理" :span="3">
+            <div class="pre-wrap">{{ task.principle || '—' }}</div>
+          </el-descriptions-item>
+          <el-descriptions-item label="实验素材" :span="3">
+            <pre class="json-box">{{ prettyJson(task.materials) }}</pre>
+          </el-descriptions-item>
+          <el-descriptions-item label="评分标准" :span="3">
+            <pre class="json-box">{{ prettyJson(task.scoreRubric) }}</pre>
+          </el-descriptions-item>
+          <el-descriptions-item label="报告模板" :span="3">
+            <pre class="json-box">{{ prettyJson(task.reportTemplate) }}</pre>
           </el-descriptions-item>
         </el-descriptions>
 
@@ -471,6 +499,10 @@ onMounted(init)
 .muted { color: var(--ink-500); font-size: 13px; }
 .small { font-size: 12.5px; }
 .pre-wrap { white-space: pre-wrap; line-height: 1.7; }
+.json-box {
+  margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  font-size: 12px; line-height: 1.6; color: var(--ink-700, #4b5563);
+}
 .ops { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--border); }
 .report-body { border: 1px solid var(--line-200, #e5e7eb); border-radius: 8px; padding: 12px 14px; background: var(--surface-1, #fafafa); }
 .report-sec + .report-sec { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line-200, #e5e7eb); }
