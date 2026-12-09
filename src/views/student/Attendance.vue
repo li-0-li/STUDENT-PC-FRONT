@@ -4,31 +4,27 @@
  * 关联接口（接口设计文档表号）：表 3-14 课堂签到
  *   GET  /api/v1/sessions/{sessionId}/signin   → 签到任务 + 我的签到状态 + 已签/应到
  *   POST /api/v1/sessions/{sessionId}/attendance/sign
- * 对应原型：ui-prototype/pc/student-attendance.html —— ★ 1:1 还原
- *   （签到状态卡 + 5 种签到方式卡（扫码/定位/拍照/数字口令/手动）+ 右侧课堂信息与须知
- *    + 5 个方式弹窗（含二维码点阵、地理围栏、取景框、口令输入））
+ * 对应原型：ui-prototype/pc/student-attendance.html
+ *   （签到状态卡 + 签到方式卡 + 右侧课堂信息与须知 + 方式弹窗）
  *
  * ★ 2026-10-10 接真接口，删掉全部硬编码演示数据（原来是「数据结构/李老师/明德楼302/已签18/应到32/倒计时14:32」）。
  *   · 课程、教师、地点、签到方式、截止时间、已签人数**全部来自接口**
  *   · 未选择课堂（没有 sessionId）时显示空态，引导从「实时课堂」进入
  *   · 倒计时由 signinTask.expireAt 实时计算
  *
- * ⚠️ 与原型的两处硬偏差（无数据支撑，已显式说明）：
- *   ① 原型的「第 3 周 / 第 3-4 节」接口没返回 → 已去掉这两项
- *   ② 原型的「演示口令 482913」「定位 92% 概率在围栏内」是纯前端假校验 → 已删除
- *
- * ★ 2026-11-03 凭证校验接通服务端：
- *   · 数字口令：把输入值作为 signCode 提交，由后端与 signin_task.numeric_code 比对
- *   · 定位签到：先取浏览器 geolocation 坐标，作为 latitude/longitude 提交，
- *     由后端与 signin_task.geofence（haversine 距离 + 半径）比对
- *   · 前端只做「有没有填 / 格不格式对」的轻校验，**判定权全部在后端**，
- *     所以改前端无法绕过签到限制
+ * ★ 2026-12-09 签到方式收敛为三种（与教师端白名单一致）：
+ *   · 扫码：摄像头 + jsQR 识别教师投屏的二维码，回传 qrToken 由服务端比对
+ *   · 数字口令：把输入值作为 signCode 提交，由服务端比对 signin_task.numeric_code
+ *   · 手动点名：教师端花名册标记到课
+ *   定位/拍照因服务端没有围栏与照片凭证核验，入口已移除，避免「点得下去但签不上」。
+ *   前端只做「有没有填 / 格不格式对」的轻校验，**判定权全部在后端**。
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import EmptyState from '@/components/base/EmptyState.vue'
+import QrScanner from '@/components/business/QrScanner.vue'
 import { signinDetail, signAttendance } from '@/api/student/live'
 import { signinRecords } from '@/api/student/learning'
 
@@ -40,11 +36,9 @@ const sessionId = computed(() => route.query.sessionId || '')
 const loading = ref(false)
 const info = ref({ course: '—', teacher: '—', room: '—' })
 
-/** 5 种签到方式（照原型 WAYS）；是否开启由后端 signinTask.signTypes 决定 */
+/** 签到方式；是否开启由后端 signinTask.signTypes 决定 */
 const WAYS_DEF = [
   { key: 'qr', icon: 'qr-code', nm: '扫码签到', ds: '对准课堂二维码' },
-  { key: 'location', icon: 'map-pin', nm: '定位签到', ds: '教室内自动定位' },
-  { key: 'photo', icon: 'camera', nm: '拍照签到', ds: '活体人脸核验' },
   { key: 'numeric', icon: 'hash', nm: '数字口令', ds: '输入 6 位口令' },
   { key: 'manual', icon: 'hand', nm: '手动点名', ds: '请老师标记' }
 ]
@@ -54,8 +48,6 @@ const openedNames = computed(() => WAYS.value.filter((w) => w.open).map((w) => w
 
 const SIGN_TYPE_NAME = {
   qr: '扫码签到',
-  location: '定位签到',
-  photo: '拍照签到',
   numeric: '数字口令',
   manual: '手动点名'
 }
@@ -162,7 +154,6 @@ onMounted(loadRecords)
 onMounted(async () => {
   await load()
   timer = setInterval(tickCountdown, 1000)
-  buildQR()
 })
 onUnmounted(() => clearInterval(timer))
 
@@ -184,18 +175,16 @@ watch(sessionId, () => {
 const dlgOpen = ref(false)
 const dlg = ref('')
 
-/** 各方式弹窗标题（原型是 5 个独立弹窗，标题各不相同：pc/student-attendance.html 第 89~119 行） */
+/** 各方式弹窗标题 */
 const DLG_TITLE = {
-  qr: '扫码签到',
-  location: '定位签到',
-  photo: '拍照签到',
   numeric: '数字口令签到',
   manual: '手动点名'
 }
 const dlgTitle = computed(() => DLG_TITLE[dlg.value] || '')
 
 const num = ref('')
-const qrCells = ref([])
+/** 扫码签到：摄像头识别教师投屏的二维码 */
+const scanVisible = ref(false)
 
 function openWay(w) {
   if (signed.value) {
@@ -208,6 +197,11 @@ function openWay(w) {
   }
   if (expireAt.value && left.value <= 0) {
     ElMessage.warning('本次签到已截止')
+    return
+  }
+  // 扫码走独立摄像头弹窗，其余方式走通用弹窗
+  if (w.key === 'qr') {
+    scanVisible.value = true
     return
   }
   dlg.value = w.key
@@ -224,10 +218,10 @@ const submitting = ref(false)
 /**
  * 真正签到：POST 表 3-14，成功后重新拉取状态。
  * ★ 2026-10-10 起不再本地伪造 —— 原实现直接 `signed.value = true` 并写死「已签 19」，是假数据。
- * ★ 2026-11-03 起凭证（signCode / latitude+longitude / qrToken）随请求提交，
+ * ★ 2026-11-03 起凭证（signCode / qrToken）随请求提交，
  *   由后端 AttendanceServiceImpl.verifyCredential 做真实比对，前端不再「输 6 位就算过」。
  *
- * @param {string} way        签到方式 qr/numeric/location/photo/manual
+ * @param {string} way        签到方式 qr/numeric/manual
  * @param {object} credential 凭证字段，直接并入请求体
  */
 async function doSign(way, credential = {}) {
@@ -246,40 +240,21 @@ async function doSign(way, credential = {}) {
   } catch (e) {
     // ⚠️ 后端对「同一学生重复签到」会撞 attendance.uk_attend_session_student 唯一键并抛 500，
     //    这里兜住给可读提示；已签到时按钮已失效，正常不会走到这里。
-    //    凭证错误（口令错 / 不在围栏内）由后端返回可读 message，直接透出。
+    //    凭证错误（口令错 / 二维码无效）由后端返回可读 message，直接透出。
     ElMessage.error('签到失败：' + (e?.message || '请稍后重试'))
   } finally {
     submitting.value = false
   }
 }
 
-/**
- * 定位签到：先取浏览器坐标再提交，由服务端做围栏校验。
- * 取不到坐标时不发请求 —— 后端对缺坐标会直接拒绝（"未获取到定位信息"），
- * 前端提前拦一次少一次无效调用。
- */
-function locate() {
-  if (!sessionId.value || submitting.value) return
-  if (!navigator.geolocation) {
-    ElMessage.error('当前浏览器不支持定位，请改用其他方式签到')
+/** 扫码签到：摄像头识别到的文本就是 signin_task.qr_token，原样交给服务端比对 */
+function onQrDetected(text) {
+  const token = String(text || '').trim()
+  if (!token) {
+    ElMessage.warning('未识别到有效二维码')
     return
   }
-  submitting.value = true
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      submitting.value = false
-      doSign('location', {
-        latitude: Number(pos.coords.latitude.toFixed(6)),
-        longitude: Number(pos.coords.longitude.toFixed(6))
-      })
-    },
-    (err) => {
-      submitting.value = false
-      const denied = err && err.code === 1
-      ElMessage.error(denied ? '定位权限被拒绝，请在浏览器设置中允许后重试' : '定位失败，请检查网络或到空旷处重试')
-    },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-  )
+  doSign('qr', { qrToken: token })
 }
 
 /** 数字口令签到：前端只校验 6 位格式，口令是否正确由服务端比对 signin_task.numeric_code */
@@ -290,24 +265,6 @@ function checkNum() {
     return
   }
   doSign('numeric', { signCode: v })
-}
-
-/** 二维码点阵（照原型 buildQR：21×21，三角定位块 + 随机点） */
-function buildQR() {
-  const cells = []
-  for (let i = 0; i < 21 * 21; i++) {
-    const r = Math.floor(i / 21)
-    const c = i % 21
-    const corner = (r < 7 && c < 7) || (r < 7 && c > 13) || (r > 13 && c < 7)
-    const on = corner
-      ? (r === 0 || r === 6 || c === 0 || c === 6) ||
-        (r >= 2 && r <= 4 && c >= 2 && c <= 4) ||
-        (r >= 16 && r <= 18 && c >= 2 && c <= 4) ||
-        (r >= 2 && r <= 4 && c >= 16 && c <= 18)
-      : Math.random() > 0.5
-    cells.push(on)
-  }
-  qrCells.value = cells
 }
 </script>
 
@@ -400,7 +357,7 @@ function buildQR() {
             <div class="card-title">签到须知</div>
             <ul class="rules">
               <li>可按教师开启的任一种方式签到。</li>
-              <li>定位 / 拍照方式系统自动校验位置与活体，防代签。</li>
+              <li>扫码需对准教师投屏的二维码，二维码有时效，过期需等教师重新发起。</li>
               <li>未在时效内签到记为迟到，课后由教师补签。</li>
               <li>疑问请联系教师或查看消息中心通知。</li>
             </ul>
@@ -429,7 +386,17 @@ function buildQR() {
         </div>
       </el-card>
 
-      <!-- 扫码 -->
+      <!-- 扫码签到：摄像头识别教师投屏的二维码（内容即 qr_token） -->
+      <QrScanner
+        v-model="scanVisible"
+        title="扫码签到"
+        mode="raw"
+        hint-text="将摄像头对准教师投屏的签到二维码"
+        tip="需在 HTTPS 或 localhost 下使用摄像头；也可让教师改用手动点名。"
+        @detected="onQrDetected"
+      />
+
+      <!-- 数字口令 / 手动点名 -->
       <el-dialog
         v-model="dlgOpen"
         :title="dlgTitle"
@@ -437,26 +404,7 @@ function buildQR() {
         class="dlg-switch"
         @closed="dlg = ''"
       >
-        <template v-if="dlg === 'qr'">
-          <div class="qr">
-            <i v-for="(on, i) in qrCells" :key="i" :class="{ o: !on }" />
-          </div>
-          <div class="small muted mt12 center">对准课堂二维码即可自动识别（演示点击「模拟扫码」）。</div>
-        </template>
-        <template v-else-if="dlg === 'location'">
-          <div class="fence">
-            <span class="pin"><BaseIcon name="map-pin" :size="22" /></span>
-            <div class="small fence-tip">{{ info.room }} · 半径 50m 内有效</div>
-          </div>
-          <div class="small muted mt12">点击获取当前位置，系统校验是否在教室地理围栏内。</div>
-        </template>
-        <template v-else-if="dlg === 'photo'">
-          <div class="cam">
-            <span class="ring-cam" />
-            <div class="tip">将面部置于框内<br />系统自动活体核验</div>
-          </div>
-        </template>
-        <template v-else-if="dlg === 'numeric'">
+        <template v-if="dlg === 'numeric'">
           <div class="field-label">输入教师公布的 6 位口令</div>
           <el-input v-model="num" maxlength="6" placeholder="------" class="num-input" />
           <div class="small muted mt12">口令由教师现场公布，提交后由服务端校验，输错将无法签到。</div>
@@ -467,16 +415,7 @@ function buildQR() {
 
         <template #footer>
           <el-button @click="closeDlg">取消</el-button>
-          <el-button v-if="dlg === 'qr'" type="primary" :loading="submitting" @click="doSign('qr')">
-            模拟扫码
-          </el-button>
-          <el-button v-else-if="dlg === 'location'" type="primary" :loading="submitting" @click="locate">
-            <BaseIcon name="map-pin" :size="14" />获取定位
-          </el-button>
-          <el-button v-else-if="dlg === 'photo'" type="primary" :loading="submitting" @click="doSign('photo')">
-            <BaseIcon name="camera" :size="14" />拍照并签到
-          </el-button>
-          <el-button v-else-if="dlg === 'numeric'" type="primary" :loading="submitting" @click="checkNum">提交</el-button>
+          <el-button v-if="dlg === 'numeric'" type="primary" :loading="submitting" @click="checkNum">提交</el-button>
           <el-button v-else-if="dlg === 'manual'" type="primary" :loading="submitting" @click="doSign('manual')">
             我已到课
           </el-button>
@@ -615,67 +554,6 @@ function buildQR() {
   margin: 6px 0 0;
   font-size: 12.5px;
   color: var(--ink-500);
-}
-.qr {
-  display: grid;
-  grid-template-columns: repeat(21, 1fr);
-  gap: 1px;
-  width: 210px;
-  height: 210px;
-  margin: 0 auto;
-  background: #fff;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.qr i {
-  background: #0f172a;
-  border-radius: 1px;
-}
-.qr i.o {
-  background: transparent;
-}
-.fence {
-  position: relative;
-  height: 180px;
-  border-radius: 12px;
-  background: radial-gradient(circle at 50% 55%, rgba(13, 148, 136, 0.18), rgba(13, 148, 136, 0.04) 60%, transparent 70%),
-    var(--bg-subtle);
-  border: 1px dashed var(--brand-300);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-.fence .pin {
-  color: var(--brand-700);
-}
-.fence-tip {
-  z-index: 2;
-}
-.cam {
-  position: relative;
-  height: 200px;
-  border-radius: 12px;
-  background: #0f172a;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-}
-.cam .ring-cam {
-  width: 110px;
-  height: 110px;
-  border-radius: 50%;
-  border: 2px dashed rgba(255, 255, 255, 0.5);
-}
-.cam .tip {
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 12.5px;
-  text-align: center;
-  line-height: 1.6;
 }
 .field-label {
   font-size: 13px;
