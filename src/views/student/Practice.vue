@@ -7,9 +7,9 @@
       back-to="/student/analytics"
     />
 
-    <!-- 作答中 -->
+    <!-- 作答中；无题时不渲染空卡片，避免「上一题/交卷」悬在空态上方 -->
     <template v-if="!result">
-      <el-card v-loading="loading" element-loading-text="正在抽题（题库不足时 AI 现场出题，最多约 15 秒）" shadow="never">
+      <el-card v-if="loading || q" v-loading="loading" element-loading-text="正在抽题（题库不足时 AI 现场出题，最多约 15 秒）" shadow="never">
         <div v-if="questions.length" class="between">
           <div class="small muted">
             第 <b class="brand">{{ current + 1 }}</b> / {{ questions.length }} 题
@@ -184,14 +184,17 @@ const answers = ref({})
 const multiAnswers = ref({})
 const result = ref(null)
 const startedAt = ref(0)
+/** 后端给的抽题说明（如「新题已出完，本次补了练过的题」），没有则为空 */
+const poolMessage = ref('')
 
 const q = computed(() => questions.value[current.value] || null)
 
-/** 空态文案：从错题重练进来时要说清「这个知识点没题」，而不是「这门课没题」 */
+/** 空态文案：优先用后端给的原因（题库已全部练过等），否则按「知识点/整门课」区分 */
 const emptyDesc = computed(() =>
-  kpId.value
+  poolMessage.value ||
+  (kpId.value
     ? '该知识点下暂无可作答的题目（可能题目缺少选项或标准答案），换个知识点或整门课练练'
-    : '该课程暂无可练习的客观题（单选/多选/判断/填空），换门课程试试'
+    : '该课程暂无可练习的客观题（单选/多选/判断/填空），换门课程试试')
 )
 
 function typeLabel(t) {
@@ -226,6 +229,7 @@ async function load() {
   current.value = 0
   answers.value = {}
   multiAnswers.value = {}
+  poolMessage.value = ''
   try {
     const d = await practiceQuestions({
       courseId: courseId.value,
@@ -234,6 +238,11 @@ async function load() {
       count: 5
     })
     questions.value = d?.list || []
+    // ★ 2026-12-09 去重提示：新题出完时后端会补「练过但没做对」的题，得让学生知道这不是故障
+    if (d?.message) {
+      if (questions.value.length) ElMessage.info(d.message)
+      else poolMessage.value = d.message
+    }
     // 初始化多选数组
     const m = {}
     questions.value.forEach((x) => {
