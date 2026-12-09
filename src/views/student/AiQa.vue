@@ -79,13 +79,55 @@ function greet() {
  * ★ 2026-10-23 引用格式统一为 { label, title }：
  *   label = 「文件名 · 第 N 段」（可读性），title = 片段原文（hover 查看）
  */
+/** 历史脏数据里偶发把文件名拼了两遍（java知识.docxjava知识.docx），这里收敛成一份 */
+function cleanFileName(raw) {
+  let v = String(raw || '').trim()
+  if (v.length > 3 && v.length % 2 === 0) {
+    const half = v.slice(0, v.length / 2)
+    if (half === v.slice(v.length / 2)) v = half
+  }
+  return v || '课件'
+}
+
+/**
+ * ★ 2026-12-09 修复 ZH-0036：后端引用结构是 { sourceFile, snippet, score, locator }，
+ * 其中 locator = 「第 N 段」；旧代码只认 chunkIndex/chunk，导致 locator 被丢掉，
+ * 同一文件的多个片段渲染成并排的「java知识.docx」「java知识.docx」，看起来像文件名重复。
+ * 现在优先用 locator，并在 normalizeRefs 里把同文件的多个位置合并成一个 chip。
+ */
 function fmtRef(c) {
   if (typeof c === 'string') return { label: c, title: c }
-  const file = c?.sourceFile || c?.file || '课件'
+  const file = cleanFileName(c?.sourceFile || c?.file)
+  const loc = String(c?.locator || '').trim()
   const seg = c?.chunkIndex ?? c?.chunk ?? null
-  const label = seg === null || seg === undefined ? file : `${file} · 第 ${Number(seg) + 1} 段`
+  let label = file
+  if (loc) label = `${file} · ${loc}`
+  else if (seg !== null && seg !== undefined && seg !== '') label = `${file} · 第 ${Number(seg) + 1} 段`
   const snip = c?.snippet || c?.text || ''
-  return { label, title: snip || label }
+  return { label, title: snip || label, file, loc }
+}
+
+/** 同一文件的多个引用合并为一条：文件名只出现一次，位置用「、」串起来 */
+function normalizeRefs(list) {
+  const out = []
+  const byFile = new Map()
+  for (const r of list || []) {
+    if (!r || !r.label) continue
+    const key = r.file || r.label
+    const exist = byFile.get(key)
+    if (!exist) {
+      const item = { ...r, locs: r.loc ? [r.loc] : [] }
+      byFile.set(key, item)
+      out.push(item)
+      continue
+    }
+    if (r.loc && !exist.locs.includes(r.loc)) exist.locs.push(r.loc)
+    if (r.title && r.title.length > String(exist.title || '').length) exist.title = r.title
+  }
+  for (const r of out) {
+    if (r.file && r.locs.length) r.label = `${r.file} · ${r.locs.join('、')}`
+  }
+  return out
 }
 
 /** qa_record.citations（JSON 原文）→ 引用 chips */
@@ -93,7 +135,7 @@ function parseRefs(citations) {
   if (!citations) return []
   try {
     const arr = JSON.parse(citations)
-    return (Array.isArray(arr) ? arr : []).map(fmtRef).filter((r) => r && r.label)
+    return normalizeRefs((Array.isArray(arr) ? arr : []).map(fmtRef))
   } catch {
     const arr = String(citations)
       .split(/[,，]/)
@@ -184,7 +226,7 @@ async function ask(preset) {
   try {
     const data = await askQuestion({ courseId: kb.value.courseId, question: text, parentQaId })
     const score = Number(data?.score ?? data?.topScore ?? 0)
-    const refs = (data?.citations || []).map(fmtRef)
+    const refs = normalizeRefs((data?.citations || []).map(fmtRef))
     // ★ 2026-11-05 降级判定改为看 provider：
     //   provider=local 才是「模型不可用，本条是系统话术」；
     //   模型真的答了但没引用课程资料，是正常回答，不该再打「知识库未命中」的降级标签。
