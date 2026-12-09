@@ -34,12 +34,6 @@ const route = useRoute()
 const router = useRouter()
 
 /* ---------- 状态口径（与教师端、后端常量逐字一致） ---------- */
-const HW_STATUS = {
-  draft: { text: '草稿', cls: 'is-draft' },
-  published: { text: '已发布', cls: 'is-published' },
-  closed: { text: '已截止', cls: 'is-closed' },
-  archived: { text: '已归档', cls: 'is-archived' }
-}
 /** 学生提交状态 8 态（McStatus），文案与教师端 grading / appeal 页一致 */
 const SUB_STATUS = {
   draft: { text: '待提交', cls: 'is-todo', action: 'answer' },
@@ -201,10 +195,6 @@ function hasSubmission(row) {
 function canMakeUp(row) {
   return row.allowLate === true || row.allowLate === 1 || String(row.allowLate) === '1'
 }
-function hwMeta(row) {
-  const s = row.status || ''
-  return HW_STATUS[s] || { text: s || '—', cls: 'is-published' }
-}
 /** 已完成 = 已批改完成（含申诉中，分数已定） */
 function isDone(row) {
   return ['finished', 'appealing'].includes(row.myStatus) || row.myScore != null
@@ -213,10 +203,37 @@ function scoreText(row) {
   if (!isDone(row)) return '—'
   return row.myScore != null ? `${row.myScore}${row.totalScore != null ? ' / ' + row.totalScore : ''}` : '—'
 }
-/** 可申诉：已批改 + 教师开启 + 无申诉理由（后端 7 天窗口兜底） */
-function canAppeal(row) {
-  return row.myStatus === 'finished' && row.allowAppeal === true
+/** 后端 SubmissionActionServiceImpl.APPEAL_WINDOW_DAYS 同口径 */
+const APPEAL_WINDOW_DAYS = 7
+const APPEAL_WINDOW_MS = APPEAL_WINDOW_DAYS * 86400000
+
+function truthy(v) {
+  return v === true || v === 1 || String(v) === '1'
 }
+
+/**
+ * ★ 2026-12-09 修复 ZH-0030：申诉入口必须带 7 天窗口与剩余时间。
+ * 返回 { can, text }：can 控制按钮可用；text 既作剩余时间提示，也作禁用原因。
+ * 时间基准是后端下发的 myGradedTime（= submission.graded_time），不是截止时间。
+ */
+function appealMeta(row) {
+  if (row.myStatus === 'appealing') return { can: false, text: '申诉已提交，等待教师复核' }
+  if (row.myStatus !== 'finished') return { can: false, text: '' }
+  if (row.myAppealReason) return { can: false, text: '本次成绩已申诉过，同一份成绩只能申诉一次' }
+  if (!truthy(row.allowAppeal)) return { can: false, text: '教师未开启该作业的成绩申诉' }
+  const g = parseTime(row.myGradedTime)
+  if (!g) return { can: true, text: `批改完成后 ${APPEAL_WINDOW_DAYS} 天内可申诉` }
+  const left = g.getTime() + APPEAL_WINDOW_MS - now.value
+  if (left <= 0) {
+    return { can: false, text: `已超过申诉时限（批改完成后 ${APPEAL_WINDOW_DAYS} 天内可申诉）` }
+  }
+  const days = Math.floor(left / 86400000)
+  const hours = Math.floor((left % 86400000) / 3600000)
+  const remain = days > 0 ? `${days} 天${hours > 0 ? ' ' + hours + ' 小时' : ''}` : `${Math.max(1, hours)} 小时`
+  return { can: true, text: `批改后 ${APPEAL_WINDOW_DAYS} 天内可申诉，剩余 ${remain}` }
+}
+
+/** 可申诉：已批改 + 教师开启 + 未申诉过 + 仍在 7 天窗口内（模板直接调 appealMeta，故不再单独导出判断函数） */
 
 /* ---------- 数据加载 ---------- */
 async function load() {
@@ -630,7 +647,7 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
               <span v-else class="score" :class="{ ok: s.row.score != null }">{{ s.row.score != null ? s.row.score : '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="230" align="right">
+          <el-table-column label="操作" width="300" align="right">
             <template #default="s">
               <template v-if="tab !== 'lab'">
                 <!-- 已提交：看提交详情/成绩；未提交且已截止：查看作业内容；老师开了补交才多一个「去补交」 -->
@@ -644,10 +661,19 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
                   </el-button>
                 </template>
                 <el-button v-else type="primary" size="small" @click.stop="open(s.row, 'answer')">去作答</el-button>
-                <el-button v-if="canAppeal(s.row)" size="small" @click.stop="openAppeal(s.row)">申诉</el-button>
-                <el-tooltip v-else-if="s.row.myStatus === 'finished'" content="教师未开启该作业的成绩申诉" placement="top">
-                  <el-button size="small" disabled>申诉</el-button>
-                </el-tooltip>
+                <template v-if="s.row.myStatus === 'finished'">
+                  <el-button v-if="appealMeta(s.row).can" size="small" @click.stop="openAppeal(s.row)">申诉</el-button>
+                  <el-tooltip v-else-if="appealMeta(s.row).text" :content="appealMeta(s.row).text" placement="top">
+                    <span class="tip-wrap"><el-button size="small" disabled>申诉</el-button></span>
+                  </el-tooltip>
+                  <div
+                    v-if="appealMeta(s.row).text"
+                    class="appeal-hint"
+                    :class="{ warn: !appealMeta(s.row).can }"
+                  >
+                    {{ appealMeta(s.row).text }}
+                  </div>
+                </template>
               </template>
               <template v-else>
                 <el-button v-if="hasLabSubmission(s.row)" type="primary" size="small" @click.stop="open(s.row)">查看详情</el-button>
@@ -688,7 +714,10 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
             >
               去补交
             </el-button>
-            <el-button v-else-if="tab !== 'lab' && canAppeal(r)" size="small" @click.stop="openAppeal(r)">申诉</el-button>
+            <template v-else-if="tab !== 'lab' && r.myStatus === 'finished' && appealMeta(r).text">
+              <el-button v-if="appealMeta(r).can" size="small" @click.stop="openAppeal(r)">申诉</el-button>
+              <span class="appeal-hint" :class="{ warn: !appealMeta(r).can }">{{ appealMeta(r).text }}</span>
+            </template>
           </div>
         </div>
       </div>
@@ -810,6 +839,10 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
 .teaching-deadline.is-muted { color: var(--ink-400); }
 .score { font-size: 13px; color: var(--ink-500); }
 .score.ok { color: #15803d; font-weight: 600; }
+/* ★ 2026-12-09 ZH-0030：申诉 7 天窗口的剩余时间 / 禁用原因 */
+.appeal-hint { margin-top: 4px; font-size: 11px; color: var(--brand-600, #0d9488); line-height: 1.5; }
+.appeal-hint.warn { color: #b45309; }
+.tip-wrap { display: inline-block; }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 .hw-card { background: #fff; border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 16px; margin-bottom: 12px; cursor: pointer; }

@@ -75,9 +75,43 @@ const badgeType = (s) =>
   ({ warning: 'warning', success: 'success', error: 'danger', danger: 'danger', primary: 'primary', info: 'info' })[s] ||
   'info'
 
+/* ---------------- ★ 2026-12-09 修复 ZH-0030：申诉 7 天窗口 ----------------
+ * 列表接口已下发 myGradedTime / myAppealReason，前端据此显示剩余时间；
+ * 真正的强制校验仍在后端 SubmissionActionServiceImpl#appeal。
+ */
+const APPEAL_WINDOW_DAYS = 7
+const APPEAL_WINDOW_MS = APPEAL_WINDOW_DAYS * 86400000
+
+function parseTs(s) {
+  if (!s) return null
+  const t = String(s).trim()
+  const d = /Z$|[+-]\d{2}:?\d{2}$/.test(t) ? new Date(t) : new Date(t.replace('T', ' ').replace(/-/g, '/'))
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+function appealMeta(my, h) {
+  if (my === 'appealing') return { can: false, text: '申诉已提交，等待教师复核' }
+  if (my !== 'finished') return { can: false, text: '' }
+  if (h.myAppealReason) return { can: false, text: '本次成绩已申诉过，同一份成绩只能申诉一次' }
+  if (!(h.allowAppeal === true || h.allowAppeal === 1 || String(h.allowAppeal) === '1')) {
+    return { can: false, text: '教师未开启该作业的成绩申诉' }
+  }
+  const g = parseTs(h.myGradedTime)
+  if (!g) return { can: true, text: `批改完成后 ${APPEAL_WINDOW_DAYS} 天内可申诉` }
+  const left = g.getTime() + APPEAL_WINDOW_MS - Date.now()
+  if (left <= 0) {
+    return { can: false, text: `已超过申诉时限（批改完成后 ${APPEAL_WINDOW_DAYS} 天内可申诉）` }
+  }
+  const days = Math.floor(left / 86400000)
+  const hours = Math.floor((left % 86400000) / 3600000)
+  const remain = days > 0 ? `${days} 天${hours > 0 ? ' ' + hours + ' 小时' : ''}` : `${Math.max(1, hours)} 小时`
+  return { can: true, text: `批改后 ${APPEAL_WINDOW_DAYS} 天内可申诉，剩余 ${remain}` }
+}
+
 /** 单行映射：把后端学生视角字段翻成卡片展示 + 动作 */
 function mapRow(h) {
   const my = h.myStatus || ''
+  const ap = appealMeta(my, h)
   const st = MY_STATE[my] || { badge: 'warning', text: '待提交', action: 'continue' }
 
   // 已批改：带上分数
@@ -110,9 +144,12 @@ function mapRow(h) {
     actionText: action.text,
     actionIcon: action.icon,
     actionType: action.type,
-    // 申诉入口：已批改 + 教师开启申诉（7 天窗口由弹窗按期校验，列表接口没有 gradedTime）
-    canAppeal: my === 'finished' && h.allowAppeal === true,
-    extra: h.myScore != null ? `本次得分 ${h.myScore} 分` : ''
+    // 申诉入口：已批改 + 教师开启 + 未申诉过 + 仍在 7 天窗口内（列表已下发 myGradedTime）
+    canAppeal: ap.can,
+    appealHint: ap.text,
+    extra: [h.myScore != null ? `本次得分 ${h.myScore} 分` : '', ap.can ? ap.text : '']
+      .filter(Boolean)
+      .join(' · ')
   }
 }
 
@@ -216,7 +253,7 @@ onMounted(load)
           <div class="row" style="gap: 8px">
             <el-tooltip
               v-if="h.myStatus === 'finished' && !h.canAppeal"
-              content="教师未对本作业开启成绩申诉"
+              :content="h.appealHint || '教师未对本作业开启成绩申诉'"
               placement="top"
             >
               <el-button size="small" disabled><BaseIcon name="flag" :size="14" />申诉</el-button>
@@ -237,7 +274,7 @@ onMounted(load)
       </div>
     </div>
 
-    <!-- 申诉弹窗：列表接口没有 gradedTime，弹窗按 assignmentId 自行拉最新提交 -->
+    <!-- 申诉弹窗：按 assignmentId 拉最新提交详情，窗口/状态校验收在组件内（列表已带 myGradedTime） -->
     <AppealDialog
       v-model="appealVisible"
       :assignment-id="appealTarget?.id || 0"

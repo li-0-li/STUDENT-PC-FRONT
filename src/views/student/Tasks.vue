@@ -10,6 +10,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
+import AppealDialog from '@/components/business/AppealDialog.vue'
 import { myTasks } from '@/api/student/task'
 import { myCourses } from '@/api/student/course'
 
@@ -152,6 +153,58 @@ const fmt = (s) => {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/* ---------------- ★ 2026-12-09 修复 ZH-0030：任务页补申诉入口 + 7 天窗口 ----------------
+ * 后端 SubmissionActionServiceImpl.APPEAL_WINDOW_DAYS = 7，起点是 submission.graded_time。
+ * 这里只做展示与前置拦截，真正强制仍由后端 appeal 接口负责。
+ */
+const APPEAL_WINDOW_DAYS = 7
+const APPEAL_WINDOW_MS = APPEAL_WINDOW_DAYS * 86400000
+const appealVisible = ref(false)
+const appealTarget = ref(null)
+
+function truthy(v) {
+  return v === true || v === 1 || String(v) === '1'
+}
+function parseTs(s) {
+  if (!s) return null
+  const t = String(s).trim()
+  const d = /Z$|[+-]\d{2}:?\d{2}$/.test(t) ? new Date(t) : new Date(t.replace('T', ' ').replace(/-/g, '/'))
+  return Number.isNaN(d.getTime()) ? null : d
+}
+/** { can, text, short }：text 是完整提示（tooltip），short 是行内短文案 */
+function appealMeta(t) {
+  // 实验报告没有 allow_appeal 开关，不提供申诉入口
+  if (t.taskType === 'experiment') return { can: false, text: '', short: '' }
+  const s = String(t.submitStatus || '').toLowerCase()
+  if (s === 'appealing') return { can: false, text: '申诉已提交，等待教师复核', short: '申诉中' }
+  if (!['graded', 'finished', 'reviewed'].includes(s)) return { can: false, text: '', short: '' }
+  if (t.appealReason) return { can: false, text: '本次成绩已申诉过，同一份成绩只能申诉一次', short: '已申诉' }
+  if (!truthy(t.allowAppeal)) return { can: false, text: '教师未开启该作业的成绩申诉', short: '未开启申诉' }
+  const g = parseTs(t.gradedTime)
+  if (!g) return { can: true, text: `批改完成后 ${APPEAL_WINDOW_DAYS} 天内可申诉`, short: '可申诉' }
+  const left = g.getTime() + APPEAL_WINDOW_MS - Date.now()
+  if (left <= 0) {
+    return {
+      can: false,
+      text: `已超过申诉时限（批改完成后 ${APPEAL_WINDOW_DAYS} 天内可申诉）`,
+      short: '申诉已过期'
+    }
+  }
+  const days = Math.floor(left / 86400000)
+  const hours = Math.floor((left % 86400000) / 3600000)
+  const remain = days > 0 ? `${days} 天${hours > 0 ? ' ' + hours + ' 小时' : ''}` : `${Math.max(1, hours)} 小时`
+  return {
+    can: true,
+    text: `批改后 ${APPEAL_WINDOW_DAYS} 天内可申诉，剩余 ${remain}`,
+    short: `剩余 ${remain}`
+  }
+}
+function openAppeal(t) {
+  if (!t?.taskRefId) return
+  appealTarget.value = t
+  appealVisible.value = true
+}
+
 async function load() {
   loading.value = true
   try {
@@ -281,10 +334,23 @@ onMounted(() => {
           <span class="course">{{ t.courseName || '—' }}</span>
           <span class="ddl" :class="{ urgent: isOverdue(t) }">截止 {{ fmt(t.deadline) }}</span>
           <span class="st" :class="statusOf(t).cls">{{ statusOf(t).text }}</span>
+          <span class="appeal-cell">
+            <el-button v-if="appealMeta(t).can" size="small" @click.stop="openAppeal(t)">申诉</el-button>
+            <span v-else-if="appealMeta(t).short" class="appeal-left" :title="appealMeta(t).text">
+              {{ appealMeta(t).short }}
+            </span>
+          </span>
         </div>
         <el-empty v-if="!list.length && !loading" description="暂无任务" />
       </div>
     </el-card>
+
+    <AppealDialog
+      v-model="appealVisible"
+      :assignment-id="appealTarget?.taskRefId || 0"
+      :title="appealTarget?.title || ''"
+      @success="load"
+    />
   </div>
 </template>
 
@@ -436,5 +502,16 @@ onMounted(() => {
 }
 .st.over {
   color: var(--ink-400);
+}
+/* ★ 2026-12-09 ZH-0030：任务行申诉入口 / 剩余时间 */
+.appeal-cell {
+  width: 96px;
+  text-align: right;
+  flex: none;
+}
+.appeal-left {
+  font-size: 11.5px;
+  color: var(--ink-400);
+  cursor: help;
 }
 </style>
