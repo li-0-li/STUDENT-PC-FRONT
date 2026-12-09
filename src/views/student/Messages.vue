@@ -278,10 +278,25 @@ function mapMsg(m) {
    *   http://ip:9000/zhike/CHAT/...?X-Amz-...（MinIO 预签名，7 天过期 + HTTPS 下被拦）
    * 后两种都会被归一成第一种；渲染时再按「/files → /api/v1/files/obj」两跳兜底。
    */
-  const kind = ['image', 'file', 'video'].includes(m.msgType) ? m.msgType : 'text'
-  if (kind === 'text') return { ...base, kind, text: m.content || '' }
+  // ★ 2026-12-09 修复 ZH-0033：msgType 大小写不一致或缺失时，带附件的历史消息会退化成
+  //   「[图片]」纯文本 + 一条空消息。这里统一规范化；只有 fileUrl 时按扩展名推断类型；
+  //   真正的空消息直接丢弃（返回 null，由调用方的 filter(Boolean) 过滤），不再渲染空白气泡。
+  let kind = String(m.msgType || m.msg_type || '').toLowerCase()
+  if (!['image', 'file', 'video'].includes(kind)) kind = 'text'
+  const rawFile = m.fileUrl || m.file_url || ''
+  if (kind === 'text' && rawFile) {
+    const ext = String(rawFile).split('?')[0].toLowerCase()
+    if (/\.(png|jpe?g|gif|webp|bmp)$/.test(ext)) kind = 'image'
+    else if (/\.(mp4|webm|mov|ogg)$/.test(ext)) kind = 'video'
+    else kind = 'file'
+  }
+  if (kind === 'text') {
+    const text = String(m.content || '').trim()
+    if (!text) return null
+    return { ...base, kind, text }
+  }
 
-  const raw = m.fileUrl || m.file_url || m.content || ''
+  const raw = rawFile || m.content || ''
   const fallbackName = kind === 'image' ? '图片' : kind === 'video' ? '视频' : '文件'
   return {
     ...base,
@@ -730,6 +745,22 @@ function toggleGroupMember(uid, checked) {
   groupMemberIds.value = [...set]
 }
 
+/**
+ * ★ 2026-12-09 修复 ZH-0034：新建私聊 / 群聊后统一切到右栏。
+ * 之前直接 `cur.value = conv`，既不走上统一的 pickConv（清未读、强制重拉），
+ * 又依赖「列表里刚好能找到该会话」—— 找不到时右栏停在旧会话，看起来像「点了没切换」。
+ */
+async function openConversationById(convId) {
+  if (convId == null) return null
+  let conv = convs.value.find((x) => String(x.id) === String(convId))
+  if (!conv) {
+    await load()
+    conv = convs.value.find((x) => String(x.id) === String(convId))
+  }
+  if (conv) await pickConv(conv)
+  return conv || null
+}
+
 async function createGroupChat() {
   const title = groupTitle.value.trim()
   if (!title) {
@@ -754,12 +785,7 @@ async function createGroupChat() {
     groupTitle.value = ''
     groupMemberIds.value = []
     await load()
-    const conv = convs.value.find((x) => x.id === r?.conversationId)
-    if (conv) {
-      cur.value = conv
-      await loadMessages(conv)
-      scrollBottom()
-    }
+    await openConversationById(r?.conversationId)
   } catch {
     // 400/403/422 由拦截器提示
   } finally {
@@ -775,12 +801,7 @@ async function startChat(c) {
     ElMessage.success(r?.created === false ? '已有会话，已打开' : '会话已创建')
     newVisible.value = false
     await load()
-    const conv = convs.value.find((x) => x.id === r?.conversationId)
-    if (conv) {
-      cur.value = conv
-      await loadMessages(conv)
-      scrollBottom()
-    }
+    await openConversationById(r?.conversationId)
   } catch {
     // 403/400 由拦截器提示
   } finally {
@@ -1287,6 +1308,52 @@ function kindOfFile(f) {
  * 这里一律过一遍 resolveMediaUrl 把预签名剥成 /files/{对象名}，
  * 这样消息永不过期，渲染时再按两跳兜底（MinIO 模式 /files 404 → /obj 代理）。
  */
+/**
+ * ★ 2026-12-09 修复 ZH-0033：附件不再只有工具栏一行小字。
+ * 选择文件后立刻在会话里插入一条「上传中」卡片（图片带本地预览），上传成功后
+ * 用服务端消息替换；失败则把卡片标成「发送失败」并提供移除入口。
+ */
+function pushUploadCard(c, file, type) {
+  const objectUrl = type === 'image' ? URL.createObjectURL(file) : ''
+  const card = {
+    local: true,
+    localId: 'up-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+    who: 'me',
+    kind: type,
+    text: MEDIA_LABEL[type] || '[文件]',
+    time: fmtTime(new Date()),
+    day: dayTag(new Date().toISOString()),
+    ts: Date.now(),
+    sender: '',
+    avatarUrl: '',
+    uploading: true,
+    failed: false,
+    media: {
+      raw: objectUrl,
+      url: objectUrl,
+      name: file.name || (type === 'image' ? '图片' : '文件'),
+      size: Number(file.size || 0)
+    }
+  }
+  c.msgs = [...(c.msgs || []), card]
+  if (cur.value?.id === c.id) scrollBottom()
+  return card
+}
+
+/** 释放图片本地预览的 blob URL */
+function releaseCard(card) {
+  const u = card?.media?.raw
+  if (u && String(u).startsWith('blob:')) URL.revokeObjectURL(u)
+}
+
+/** 移除本地占位卡片（失败后用户点「移除」） */
+function removeLocalMsg(m) {
+  const c = cur.value
+  if (!c || !m?.localId) return
+  releaseCard(m)
+  c.msgs = (c.msgs || []).filter((x) => x.localId !== m.localId)
+}
+
 async function sendAttachment(file, kind = null) {
   if (!cur.value || uploading.value) return
   const type = kind || kindOfFile(file)
@@ -1303,6 +1370,9 @@ async function sendAttachment(file, kind = null) {
   }
   uploading.value = true
   uploadName.value = file.name
+  // ★ 锁定目标会话：上传期间用户切走会话，也不会把附件发到别的会话 / 卡片串台
+  const target = cur.value
+  const card = pushUploadCard(target, file, type)
   try {
     const up = await uploadFile(file, 'CHAT')
     const url = resolveMediaUrl(up?.url || up?.fileUrl || '')
@@ -1316,16 +1386,27 @@ async function sendAttachment(file, kind = null) {
       fileSize: Number(up?.size || file.size)
     }
     if (replyTo.value?.id) body.replyToId = replyTo.value.id
-    const sent = await sendMessage(cur.value.id, body)
+    const sent = await sendMessage(target.id, body)
     replyTo.value = null
-    await loadMessages(cur.value, true)
-    cur.value.last = MEDIA_LABEL[type] || '[文件]'
-    cur.value.time = fmtTime(new Date())
-    if (sent?.messageId) cur.value.lastMsgId = Number(sent.messageId)
-    atBottom.value = true
-    newHint.value = 0
-    scrollBottom()
+    // 服务端记录为准：移除本地卡片后重载，避免同一条消息出现两次
+    releaseCard(card)
+    target.msgs = (target.msgs || []).filter((x) => x.localId !== card?.localId)
+    await loadMessages(target, true)
+    target.last = MEDIA_LABEL[type] || '[文件]'
+    target.time = fmtTime(new Date())
+    if (sent?.messageId) target.lastMsgId = Number(sent.messageId)
+    if (cur.value?.id === target.id) {
+      atBottom.value = true
+      newHint.value = 0
+      scrollBottom()
+    }
   } catch (e) {
+    // 保留失败卡片：用户能明确看到是哪条没发出去，并手动移除
+    if (card) {
+      card.uploading = false
+      card.failed = true
+      card.error = e?.message || '发送失败'
+    }
     ElMessage.error(e?.message ? `发送失败：${e.message}` : '发送失败，请稍后重试')
   } finally {
     uploading.value = false
@@ -1759,8 +1840,32 @@ onUnmounted(() => {
                   <span class="q-text">{{ quoteOf(m) }}</span>
                 </div>
 
+                <!-- ★ 2026-12-09 ZH-0033：本地「上传中 / 发送失败」卡片（服务端消息返回后自动替换） -->
+                <template v-if="m.local">
+                  <div class="up-card" :class="{ 'is-fail': m.failed }">
+                    <div v-if="m.kind === 'image' && m.media?.url" class="up-thumb">
+                      <img :src="m.media.url" alt="" />
+                      <span v-if="m.uploading" class="up-mask"><BaseIcon name="upload-cloud" :size="16" /></span>
+                    </div>
+                    <span v-else class="up-ic">
+                      <BaseIcon :name="m.kind === 'video' ? 'video' : 'file-text'" :size="18" />
+                    </span>
+                    <div class="up-main">
+                      <div class="up-name">{{ m.media?.name }}</div>
+                      <div class="up-state">
+                        <template v-if="m.uploading">
+                          正在上传{{ m.media?.size ? ' · ' + fmtSize(m.media.size) : '' }}…
+                        </template>
+                        <template v-else-if="m.failed">发送失败{{ m.error ? '：' + m.error : '' }}</template>
+                      </div>
+                    </div>
+                    <span v-if="m.uploading" class="up-spin"><BaseIcon name="upload-cloud" :size="14" /></span>
+                    <span v-else class="up-remove" title="移除这条" @click.stop="removeLocalMsg(m)">移除</span>
+                  </div>
+                </template>
+
                 <!-- ★ 2026-11-13 附件消息：图片 / 视频 / 文件（此前整类被丢弃，只剩文字） -->
-                <template v-if="m.kind === 'image'">
+                <template v-else-if="m.kind === 'image'">
                   <div v-if="mediaSrcFor(m)" class="b-media b-img" @click="openImage(m)">
                     <img :src="mediaSrcFor(m)" :alt="m.media?.name" @error="onMediaError(m)" />
                   </div>
@@ -1983,8 +2088,10 @@ onUnmounted(() => {
               @error="onMemAvatarError(m)"
               @click.stop="openProfile(m.userId, m.name, memAvatar(m))"
             />
-            <span v-else class="avatar sm avatar-clickable" title="查看资料"
-              @click.stop="openProfile(m.userId, m.name, '')">{{ String(m.name || '?').slice(0, 1) }}</span>
+            <span
+              v-else class="avatar sm avatar-clickable" title="查看资料"
+              @click.stop="openProfile(m.userId, m.name, '')"
+            >{{ String(m.name || '?').slice(0, 1) }}</span>
             <span class="mem-name">{{ m.name }}</span>
             <el-tag v-if="m.role === 'owner'" size="small" type="warning" effect="light">{{ roleTag(m.role) }}</el-tag>
             <el-tag v-else-if="m.role === 'admin'" size="small" type="info" effect="light">{{ roleTag(m.role) }}</el-tag>
@@ -2197,9 +2304,9 @@ onUnmounted(() => {
       </div>
       <template v-else>
         <div class="ms-count small muted">
-          共 {{ mSearch.total }} 条命中<template v-if="mSearch.total > mSearch.list.length"
-            >，只显示最近 {{ mSearch.list.length }} 条</template
-          >
+          共 {{ mSearch.total }} 条命中<template v-if="mSearch.total > mSearch.list.length">
+            ，只显示最近 {{ mSearch.list.length }} 条
+          </template>
         </div>
         <div class="ms-list">
           <div v-for="(r, i) in mSearch.list" :key="i" class="ms-item" @click="locateMsg(r)">
@@ -2216,8 +2323,7 @@ onUnmounted(() => {
                   v-for="(p, j) in hlParts(r.fileName || '')"
                   :key="'f' + j"
                   :class="{ 'ms-hit': p.hit }"
-                  >{{ p.t }}</span
-                >
+                >{{ p.t }}</span>
               </template>
               <template v-else>
                 <span v-for="(p, j) in hlParts(r.text)" :key="j" :class="{ 'ms-hit': p.hit }">{{ p.t }}</span>
@@ -3064,6 +3170,98 @@ img.avatar.sm {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ★ 2026-12-09 ZH-0033：本地附件「上传中 / 失败」卡片 */
+.up-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 200px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+.up-card.is-fail {
+  border-color: var(--el-color-danger-light-5, #f3b6b6);
+  background: var(--el-color-danger-light-9, #fef4f4);
+}
+.up-thumb {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+  background: var(--bg-soft, #f3f4f6);
+}
+.up-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.up-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(17, 24, 39, 0.45);
+}
+.up-ic {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-soft, #f3f4f6);
+  color: var(--ink-500);
+}
+.up-main {
+  flex: 1;
+  min-width: 0;
+}
+.up-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-800, #1f2937);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.up-state {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-500);
+}
+.up-card.is-fail .up-state {
+  color: var(--el-color-danger, #dc2626);
+}
+.up-spin {
+  color: var(--brand-600);
+  animation: up-spin 1.2s linear infinite;
+}
+@keyframes up-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.up-remove {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--el-color-danger, #dc2626);
+  cursor: pointer;
+}
+.up-remove:hover {
+  text-decoration: underline;
 }
 
 /* 图片消息：缩略图，点击看大图 */
