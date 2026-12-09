@@ -17,7 +17,6 @@ import { menusOf, ROLE_LABEL, STUDENT_NAV } from './menus'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import { useUserStore } from '@/store/user'
 import { useMessageStore } from '@/store/message'
-import { notificationList } from '@/api/student/message'
 import { resolveAvatarUrl, avatarFallbackUrl } from '@/utils/media'
 
 const route = useRoute()
@@ -30,28 +29,14 @@ const msgStore = useMessageStore()
  * fetchInfo 失败被吞，info 会一直是空 → 顶栏显示「未登录」。
  * 这里在每次路由导航后补拉一次（store 内做了并发去重，info 已有则直接跳过）。
  *
- * ★ 2026-10-19 顶栏未读通知角标：原 el-badge 绑定的 userStore.unread 从没人赋值
- * （铃铛永不亮）。现在路由切换后拉一次通知列表统计未读，30 秒节流。
+ * ★ 2026-12-09 未读角标统一口径：铃铛与侧栏都读 messageStore 的未读汇总
+ * （会话未读 + 系统通知未读），路由切换与首屏挂载强制回拉一次，之后由 3 秒轮询保持新鲜。
  */
-let lastUnreadAt = 0
-async function refreshUnread() {
-  if (!userStore.isLogin) return
-  if (Date.now() - lastUnreadAt < 30000) return
-  lastUnreadAt = Date.now()
-  try {
-    const d = await notificationList()
-    const list = d?.list || []
-    userStore.setUnread(list.filter((n) => Number(n.isRead) === 0).length)
-  } catch {
-    // 未读统计失败不影响页面
-  }
-}
 
 router.afterEach(() => {
-  if (userStore.isLogin && !userStore.info) {
-    userStore.fetchInfo().catch(() => {})
-  }
-  refreshUnread()
+  if (!userStore.isLogin) return
+  if (!userStore.info) userStore.fetchInfo().catch(() => {})
+  msgStore.refresh(0)
 })
 
 /**
@@ -64,12 +49,10 @@ router.afterEach(() => {
  * 这里在挂载瞬间补拉一次兜底；store 的 infoPromise 已做并发去重，与 afterEach 不会重复请求。
  */
 onMounted(() => {
-  if (userStore.isLogin && !userStore.info) {
-    userStore.fetchInfo().catch(() => {})
-  }
-  // ★ 2026-11-17 铃铛未读角标同一个根因：refreshUnread 原先只挂在 afterEach 上，
-  // 首屏挂载时不执行 → 刚进页面铃铛恒为 0，跳一次才有数。挂载时补算一次（内部有 30s 节流）。
-  refreshUnread()
+  if (!userStore.isLogin) return
+  if (!userStore.info) userStore.fetchInfo().catch(() => {})
+  // 首屏强制拉一次未读汇总：刷新页面/重新登录后从数据库重建状态，不用本地缓存
+  msgStore.refresh(0)
 })
 
 const role = computed(() => userStore.role || 'student')
@@ -121,7 +104,7 @@ watch(isStudent, (v) => (v ? startMsgPoll() : stopMsgPoll()), { immediate: true 
 onUnmounted(stopMsgPoll)
 
 /** 侧栏角标文案：超过 99 折叠成 99+，避免窄侧栏被撑开 */
-const msgBadge = computed(() => (msgStore.total > 99 ? '99+' : String(msgStore.total)))
+const msgBadge = computed(() => (msgStore.allUnread > 99 ? '99+' : String(msgStore.allUnread)))
 
 /**
  * ★ 2026-11-12 头像地址归一化 + 加载失败降级
@@ -178,8 +161,8 @@ function onCommand(cmd) {
  * 进去后由页内页签切换对话与通知；铃铛带未读通知时直达系统通知页签。
  * 教师与管理员仍走各自的消息页。
  */
-/** 铃铛角标 = 会话未读 + 系统通知未读（与消息中心页内口径一致） */
-const allUnread = computed(() => (userStore.unread || 0) + (msgStore.total || 0))
+/** 铃铛角标 = 会话未读 + 系统通知未读（与侧栏、消息中心页内口径一致） */
+const allUnread = computed(() => msgStore.allUnread)
 function onBellCommand() {
   if (!isStudent.value) {
     router.push(`/${role.value}/messages`)
@@ -187,7 +170,7 @@ function onBellCommand() {
   }
   router.push({
     name: 'StuMessages',
-    query: (userStore.unread || 0) > 0 ? { tab: 'notice' } : {}
+    query: msgStore.noticeUnread > 0 ? { tab: 'notice' } : {}
   })
 }
 </script>
@@ -283,7 +266,7 @@ function onBellCommand() {
           <span class="s-ic">
             <BaseIcon :name="g.icon" :size="20" />
             <!-- ★ 2026-11-12 总未读角标：只挂在「消息」上，点开会话后由 store 减少 -->
-            <span v-if="g.id === 'messages' && msgStore.total > 0" class="s-badge">{{ msgBadge }}</span>
+            <span v-if="g.id === 'messages' && msgStore.allUnread > 0" class="s-badge">{{ msgBadge }}</span>
           </span>
           <span class="s-label">{{ g.label }}</span>
         </router-link>

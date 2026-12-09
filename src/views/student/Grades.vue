@@ -89,7 +89,7 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="我的成绩" desc="作业与实验按百分制换算，课程总评按已批改条数加权">
+    <PageHeader title="我的成绩" desc="作业与实验按百分制换算，课程总评按已批改条数加权" back back-to="/student/tasks">
       <template #actions>
         <el-button :loading="loading" @click="load"><BaseIcon name="refresh-cw" :size="14" />刷新</el-button>
       </template>

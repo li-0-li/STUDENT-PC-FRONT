@@ -1,29 +1,31 @@
 /**
- * 消息未读（Pinia 全局单例）
+ * 未读消息 / 通知（Pinia 全局单例）
  *
- * <p>为什么要有这个 store：未读数原先由 Messages.vue 自己拉、自己算，
- * 只在消息页存在；侧栏「消息」菜单拿不到，新消息到达也没有任何全局感知，
- * 于是出现「列表项该有的红点不出现、左侧菜单永远没有总角标」。
- *
- * <p>现在未读只有一处来源：GET /api/v1/stu/conversation-unread
- * （后端按 conversation_member.last_read_time 自算，不依赖 conversation_member.unread_count
- *   这个历史字段 —— 后者存在未清零的脏值，例如 9027 的 unread_count=1 但其最后一条消息已撤回）。
+ * <p>唯一计数来源：GET /api/v1/stu/unread-summary
+ * 后端一次返回 conversations（逐会话未读）、conversationUnread、notificationUnread、total。
+ * 会话数按 conversation_member.last_read_time 自算；通知数按 notification.is_read=0 且未软删统计，
+ * 与两条「标记已读」写接口同口径，避免分页截断或历史 unread_count 脏值造成的重复计数。
  *
  * <p>谁在用：
  * <ul>
- *   <li>layout/PcShell.vue —— 侧栏「消息」总角标，全局轮询</li>
+ *   <li>layout/PcShell.vue —— 铃铛与侧栏「消息」角标，全局轮询</li>
  *   <li>views/student/Messages.vue —— 会话列表逐项红点，点开即清零</li>
+ *   <li>views/student/Notice.vue —— 系统通知未读，点开/全部已读后立即回拉</li>
  * </ul>
  */
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import { conversationUnread } from '@/api/student/message'
+import { computed, ref } from 'vue'
+import { unreadSummary } from '@/api/student/message'
 
 export const useMessageStore = defineStore('message', () => {
   /** 逐会话未读：{ [conversationId]: count } */
   const byConv = ref({})
-  /** 所有会话未读之和（侧栏总角标） */
+  /** 会话未读之和 */
   const total = ref(0)
+  /** 系统通知未读（后端全量统计，不受列表分页影响） */
+  const noticeUnread = ref(0)
+  /** 铃铛/侧栏使用的总未读 */
+  const allUnread = computed(() => total.value + noticeUnread.value)
   /** 上次成功拉取的时间戳，用于节流 */
   const lastAt = ref(0)
 
@@ -33,7 +35,7 @@ export const useMessageStore = defineStore('message', () => {
     total.value = Object.values(byConv.value).reduce((s, n) => s + (Number(n) || 0), 0)
   }
 
-  /** 全量覆盖（后端返回什么就是什么） */
+  /** 全量覆盖会话未读（后端返回什么就是什么） */
   function setAll(rows) {
     const next = {}
     for (const r of rows || []) {
@@ -44,6 +46,15 @@ export const useMessageStore = defineStore('message', () => {
     byConv.value = next
     recount()
     lastAt.value = Date.now()
+  }
+
+  function setNoticeUnread(n) {
+    noticeUnread.value = Math.max(0, Number(n) || 0)
+  }
+
+  /** 本地立即递减通知未读（用户点开通知时先减，随后强制回拉校准） */
+  function clearNotice(n = 1) {
+    noticeUnread.value = Math.max(0, noticeUnread.value - Math.max(0, Number(n) || 0))
   }
 
   function getOne(id) {
@@ -72,20 +83,26 @@ export const useMessageStore = defineStore('message', () => {
   }
 
   /**
-   * 拉取最新未读。
+   * 拉取最新未读汇总。
    *
    * @param {number} minInterval 节流间隔（毫秒）。侧栏与消息页各有一个定时器，
-   *   同时触发时靠这个间隔合并成一次请求；传 0 表示强制刷新。
+   *   同时触发时靠这个间隔合并成一次请求；传 0 表示强制刷新（阅读后调用）。
    */
   async function refresh(minInterval = 6000) {
-    // 已有请求在飞：复用同一个 Promise，避免并发重复拉取
     if (inflight) return inflight
     if (minInterval > 0 && Date.now() - lastAt.value < minInterval) return
 
     inflight = (async () => {
       try {
-        const rows = await conversationUnread()
-        setAll(Array.isArray(rows) ? rows : rows?.list || [])
+        const d = await unreadSummary()
+        if (Array.isArray(d)) {
+          // 兼容旧接口返回数组的部署环境
+          setAll(d)
+          setNoticeUnread(0)
+        } else if (d && typeof d === 'object') {
+          setAll(d.conversations || d.list || [])
+          setNoticeUnread(d.notificationUnread ?? d.noticeUnread ?? 0)
+        }
       } catch {
         // 静默失败：网络抖动不应把已有角标清零，等下一轮
       } finally {
@@ -95,12 +112,17 @@ export const useMessageStore = defineStore('message', () => {
     return inflight
   }
 
-  /** 退出登录时清空，避免换账号后残留上一个人的角标 */
+  /** 退出登录 / 换账号时清空，避免残留上一个人的角标 */
   function reset() {
     byConv.value = {}
     total.value = 0
+    noticeUnread.value = 0
     lastAt.value = 0
   }
 
-  return { byConv, total, lastAt, refresh, setAll, setOne, clearOne, getOne, recount, reset }
+  return {
+    byConv, total, noticeUnread, allUnread, lastAt,
+    refresh, setAll, setNoticeUnread, clearNotice,
+    setOne, clearOne, getOne, recount, reset
+  }
 })

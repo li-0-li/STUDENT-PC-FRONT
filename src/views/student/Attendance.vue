@@ -40,6 +40,15 @@ const sessionId = computed(() => route.query.sessionId || '')
 const loading = ref(false)
 const info = ref({ course: '—', teacher: '—', room: '—' })
 
+/**
+ * 平台标识：本工程构建产物默认 pc；其他端若复用本组件，可用 VITE_CLIENT_PLATFORM 覆盖（mp / h5 / ...）。
+ * 仅在 PC 渲染层过滤不可用方式，不改后端 signTypes，也不改移动端 / 小程序 / H5 各自的签到页面。
+ */
+const CLIENT_PLATFORM = String(import.meta.env.VITE_CLIENT_PLATFORM || 'pc').toLowerCase()
+const PC_UNAVAILABLE_SIGN_TYPES = new Set(['qr', 'location', 'photo'])
+const isHiddenWayOnPlatform = (key) =>
+  CLIENT_PLATFORM === 'pc' && PC_UNAVAILABLE_SIGN_TYPES.has(key)
+
 /** 5 种签到方式（照原型 WAYS）；是否开启由后端 signinTask.signTypes 决定 */
 const WAYS_DEF = [
   { key: 'qr', icon: 'qr-code', nm: '扫码签到', ds: '对准课堂二维码' },
@@ -49,7 +58,9 @@ const WAYS_DEF = [
   { key: 'manual', icon: 'hand', nm: '手动点名', ds: '请老师标记' }
 ]
 const openTypes = ref([])
-const WAYS = computed(() => WAYS_DEF.map((w) => ({ ...w, open: openTypes.value.includes(w.key) })))
+const WAYS = computed(() =>
+  WAYS_DEF.filter((w) => !isHiddenWayOnPlatform(w.key)).map((w) => ({ ...w, open: openTypes.value.includes(w.key) }))
+)
 const openedNames = computed(() => WAYS.value.filter((w) => w.open).map((w) => w.nm.replace('签到', '')).join(' · '))
 
 const SIGN_TYPE_NAME = {
@@ -202,6 +213,8 @@ function openWay(w) {
     ElMessage.info('你已完成签到')
     return
   }
+  // PC 端三种方式不渲染；即便有残留事件或外部调用，也不打开对应弹窗
+  if (isHiddenWayOnPlatform(w.key)) return
   if (!w.open) {
     ElMessage.info('教师未开启' + w.nm)
     return
@@ -231,7 +244,7 @@ const submitting = ref(false)
  * @param {object} credential 凭证字段，直接并入请求体
  */
 async function doSign(way, credential = {}) {
-  if (!sessionId.value || submitting.value) return
+  if (!sessionId.value || submitting.value || isHiddenWayOnPlatform(way)) return
   submitting.value = true
   try {
     await signAttendance(sessionId.value, {
@@ -362,7 +375,7 @@ function buildQR() {
           <!-- 方式选择 -->
           <el-card shadow="never">
             <div class="card-title">选择签到方式</div>
-            <div class="small muted sub-note">教师本次开启：{{ openedNames || '（未开启任何方式）' }}（可任选其一完成签到）</div>
+            <div class="small muted sub-note">教师本次开启（当前端可用）：{{ openedNames || '（暂无可用方式）' }}（可任选其一完成签到）</div>
             <div class="grid g3">
               <div
                 v-for="w in WAYS"
@@ -400,7 +413,7 @@ function buildQR() {
             <div class="card-title">签到须知</div>
             <ul class="rules">
               <li>可按教师开启的任一种方式签到。</li>
-              <li>定位 / 拍照方式系统自动校验位置与活体，防代签。</li>
+              <li v-if="CLIENT_PLATFORM !== 'pc'">定位 / 拍照方式系统自动校验位置与活体，防代签。</li>
               <li>未在时效内签到记为迟到，课后由教师补签。</li>
               <li>疑问请联系教师或查看消息中心通知。</li>
             </ul>

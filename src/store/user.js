@@ -6,12 +6,12 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { getToken, setToken, clearToken } from '@/api/request'
 import { login as loginApi, logout as logoutApi, getCurrentUser, loginByCode as loginByCodeApi } from '@/api/auth'
+import { useMessageStore } from '@/store/message'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(getToken())
   const info = ref(null)
   const perms = ref([])
-  const unread = ref(0)
 
   const isLogin = computed(() => !!token.value)
   // ★ 经理整合版 /users/me 返回 roles: ['student']（数组），旧版为 role（字符串）
@@ -32,6 +32,8 @@ export const useUserStore = defineStore('user', () => {
     token.value = accessToken
     // 勾了「记住我」→ 令牌进 localStorage（关浏览器仍在）；否则 sessionStorage
     setToken(accessToken, form?.rememberMe === true)
+    // 换账号登录：清掉上一账号的未读缓存，随后由 PcShell 从后端汇总重建
+    useMessageStore().reset()
     return data
   }
 
@@ -44,6 +46,7 @@ export const useUserStore = defineStore('user', () => {
     const accessToken = data?.token || data?.accessToken
     token.value = accessToken
     setToken(accessToken)
+    useMessageStore().reset()
     return data
   }
 
@@ -74,6 +77,7 @@ export const useUserStore = defineStore('user', () => {
     token.value = ''
     info.value = null
     clearToken()
+    useMessageStore().reset()
   }
 
   /** 菜单权限点（后端 sys_permission 返回，接口文档 表 5-15 的端侧对应接口） */
@@ -81,16 +85,10 @@ export const useUserStore = defineStore('user', () => {
     perms.value = list || []
   }
 
-  /** ★ 2026-10-19 顶栏未读通知角标（PcShell 拉取通知列表后写入） */
-  function setUnread(n) {
-    unread.value = Number(n) || 0
-  }
-
   return {
     token,
     info,
     perms,
-    unread,
     isLogin,
     role,
     name,
@@ -98,7 +96,6 @@ export const useUserStore = defineStore('user', () => {
     loginByCode,
     fetchInfo,
     logout,
-    setPerms,
-    setUnread
+    setPerms
   }
 })

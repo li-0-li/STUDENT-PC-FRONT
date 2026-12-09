@@ -263,7 +263,7 @@ onMounted(() => {
   <div v-loading="loading">
     <!-- 列表 -->
     <template v-if="!detailMode">
-      <PageHeader title="课程设计" desc="已选课程的期末大作业：查看要求、下载模板、提交成果">
+      <PageHeader title="课程设计" desc="已选课程的期末大作业：查看要求、下载模板、提交成果" back back-to="/student/tasks">
         <template #actions>
           <el-button size="small" @click="loadList">
             <BaseIcon name="refresh-cw" :size="14" />刷新

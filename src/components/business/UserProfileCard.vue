@@ -4,7 +4,9 @@
  *
  * 点击会话头像 / 群成员头像 / 作业实验布置教师头像后弹出。
  * 数据来自学生 PC 端自有接口 GET /api/v1/stu/users/{userId}/profile，
- * 字段全部来自现有数据库：头像、昵称、学号、学院、专业、班级、手机号、角色。
+ * 字段全部来自现有数据库：头像、姓名/昵称、学院、编号（学生学号 / 教师工号）、
+ * 学生专业班级或教师职称、手机号、角色。教师身份取自 biz_user_ext.user_role='teacher'，
+ * 工号取自 biz_user_ext.user_no，职称取自 job_title/title。
  *
  * 「发信息」会直接创建/复用一对一会话，并跳到消息中心打开该会话。
  */
@@ -34,11 +36,24 @@ const visible = computed({
   get: () => props.modelValue,
   set: (v) => emit('update:modelValue', v)
 })
-const displayName = computed(() => profile.value?.nickName || props.name || '平台用户')
 const displayAvatar = computed(() => imgFailed.value ? '' : resolveAvatarUrl(profile.value?.avatar || props.avatarUrl || ''))
-const initial = computed(() => String(displayName.value || '?').slice(0, 1))
-const roleText = computed(() => (profile.value?.userRole === 'teacher' ? '教师' : '成员'))
+const isTeacher = computed(() => profile.value?.userRole === 'teacher')
+const roleText = computed(() => {
+  if (isTeacher.value) return '教师'
+  if (profile.value?.userRole === 'student') return '学生'
+  return '成员'
+})
 const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '—' : String(v))
+const displayName = computed(() => {
+  if (!profile.value) return props.name || '平台用户'
+  const name = isTeacher.value
+    ? (profile.value.realName || profile.value.nickName)
+    : (profile.value.nickName || profile.value.realName)
+  return name || props.name || '平台用户'
+})
+const initial = computed(() => String(displayName.value || '?').slice(0, 1))
+const idLabel = computed(() => (isTeacher.value ? '工号' : '学号'))
+const teacherTitle = computed(() => dash(profile.value?.jobTitle || profile.value?.title))
 
 watch(() => props.modelValue, (open) => {
   if (open) load()
@@ -93,10 +108,15 @@ async function sendMessage() {
       <div class="pc-name">{{ displayName }}</div>
 
       <div class="pc-info">
-        <div>学号 {{ dash(profile?.userNo) }}</div>
+        <div>{{ idLabel }} {{ dash(profile?.userNo) }}</div>
         <div>学院 {{ dash(profile?.deptName) }}</div>
-        <div>专业 {{ dash(profile?.majorName) }}</div>
-        <div>班级 {{ dash(profile?.className) }}</div>
+        <template v-if="isTeacher">
+          <div v-if="teacherTitle !== '—'">职称 {{ teacherTitle }}</div>
+        </template>
+        <template v-else>
+          <div>专业 {{ dash(profile?.majorName) }}</div>
+          <div>班级 {{ dash(profile?.className) }}</div>
+        </template>
         <div>手机号 {{ dash(profile?.phone) }}</div>
         <div>角色 {{ profile ? roleText : '成员' }}</div>
       </div>

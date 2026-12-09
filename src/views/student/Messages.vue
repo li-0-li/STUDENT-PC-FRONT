@@ -149,7 +149,17 @@ function avatarOf(m) {
   return m.who === 'me' ? myAvatarSrc.value : m.avatarUrl || ''
 }
 
-const unreadTotal = () => msgStore.total
+/** 顶部未读数与铃铛/侧栏同口径：会话未读 + 系统通知未读 */
+const unreadTotal = () => msgStore.allUnread
+/** 标记会话已读后立即回拉汇总，避免角标只靠 3 秒轮询才降下来 */
+async function markConvRead(id) {
+  try {
+    await markConversationRead(id)
+    await msgStore.refresh(0)
+  } catch {
+    await msgStore.refresh(0)
+  }
+}
 const shownConvs = computed(() => convs.value.filter((x) => !kw.value || x.name.includes(kw.value)))
 
 /* ★ 2026-12-03 点头像看资料卡：消息气泡头像 / 群成员头像 */
@@ -850,7 +860,7 @@ async function syncActive(c) {
     // 否则人在窗口里看着消息、侧栏角标却一直往上涨。
     if (fromOthers > 0) {
       msgStore.clearOne(c.id)
-      markConversationRead(c.id).catch(() => {})
+      markConvRead(c.id)
     }
   } else if (fromOthers > 0) {
     newHint.value += fromOthers
@@ -1198,7 +1208,7 @@ async function pickConv(c) {
   await loadMessages(c, true)
   scrollBottom()
   // ★ 2026-10-21 打开会话即标记已读（失败静默）
-  if (hadUnread) markConversationRead(c.id).catch(() => {})
+  if (hadUnread) markConvRead(c.id)
 }
 
 async function send() {
@@ -1522,7 +1532,7 @@ async function load() {
       const targetUnread = target.unread > 0 || msgStore.getOne(target.id) > 0
       target.unread = 0
       msgStore.clearOne(target.id)
-      if (targetUnread) markConversationRead(target.id).catch(() => {})
+      if (targetUnread) markConvRead(target.id)
       if (changed || !target.loaded) await loadMessages(target)
     } else {
       cur.value = null

@@ -16,11 +16,13 @@ import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import { notificationList, markNoticesRead } from '@/api/student/message'
+import { useMessageStore } from '@/store/message'
 
 /** ★ 2026-12-02 内嵌模式：作为「消息中心」的系统通知页签时隐藏自己的 PageHeader */
 defineProps({ embedded: { type: Boolean, default: false } })
 
 const router = useRouter()
+const msgStore = useMessageStore()
 
 const TABS = [
   { k: 'all', l: '全部' },
@@ -63,38 +65,52 @@ const offline = ref(false)
 const cur = ref('all')
 const rows = computed(() => (cur.value === 'all' ? notices.value : notices.value.filter((n) => n.cat === cur.value)))
 const unreadOf = (cat) => notices.value.filter((n) => n.unread && (cat === 'all' || n.cat === cat)).length
-const unreadTip = computed(() => `未读 ${unreadOf('all')} 条 / 共 ${notices.value.length} 条`)
+/** 未读数取后端全量汇总，不受通知列表分页限制；分类角标仍按当前列表算 */
+const unreadTip = computed(() => `未读 ${msgStore.noticeUnread} 条 / 共 ${notices.value.length} 条`)
 
 /* ---------------- 详情弹窗（打开即标已读） ---------------- */
 const detailVisible = ref(false)
 const curNotice = ref(null)
-function openNotice(n) {
+async function openNotice(n) {
   curNotice.value = n
   detailVisible.value = true
-  if (n.unread) {
-    n.unread = false
-    markNoticesRead({ noticeIds: [n.id] }).catch(() => {})
+  if (!n.unread) return
+  // 本地先减，铃铛/侧栏当场同步；随后强制回拉后端校准
+  n.unread = false
+  msgStore.clearNotice()
+  try {
+    await markNoticesRead({ noticeIds: [n.id] })
+    await msgStore.refresh(0)
+  } catch {
+    // 写失败时从服务端重载，避免本地已读与数据库状态回滚
+    await load()
+    await msgStore.refresh(0)
   }
 }
 
 async function readAll() {
-  if (!unreadOf('all')) {
+  if (!unreadOf('all') && !msgStore.noticeUnread) {
     ElMessage.info('没有未读通知')
     return
   }
   try {
     await markNoticesRead({ all: true })
     notices.value.forEach((n) => (n.unread = false))
+    msgStore.setNoticeUnread(0)
+    await msgStore.refresh(0)
     ElMessage.success('已全部标为已读')
   } catch {
     // 拦截器统一提示，不本地假装成功
+    await load()
+    await msgStore.refresh(0)
   }
 }
 
 async function load() {
   loading.value = true
   try {
-    const d = await notificationList()
+    // pageSize=200：与后端上限一致，避免只统计第一页 20 条造成铃铛/页面数字不一致
+    const d = await notificationList(null, 1, 200)
     const list = d?.list || []
     notices.value = list.map((n) => {
       const cat = mapCat(n.bizType)

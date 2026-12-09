@@ -44,9 +44,14 @@ export function searchMessages(conversationId, keyword) {
   })
 }
 
-/** 表 2-13 站内通知查询 */
+/** 表 2-13 站内通知查询（兼容旧参数；不传 pageSize 时后端默认只返 20 条） */
 export function notificationList(bizType, page, pageSize, includeDeleted, params) {
-  return request.get('/api/v1/notifications', { params })
+  const query = params && typeof params === 'object' ? { ...params } : {}
+  if (bizType) query.bizType = bizType
+  if (page != null) query.page = page
+  if (pageSize != null) query.pageSize = pageSize
+  if (includeDeleted != null) query.includeDeleted = includeDeleted
+  return request.get('/api/v1/notifications', { params: query })
 }
 
 /** 表 2-17 消息已读标记 */
@@ -132,6 +137,14 @@ export function conversationPeers() {
  */
 export function conversationUnread() {
   return request.get('/api/v1/stu/conversation-unread')
+}
+
+/**
+ * ★ 未读汇总：铃铛/侧栏/消息页统一口径
+ * GET /api/v1/stu/unread-summary → {conversationUnread, notificationUnread, total, conversations}
+ */
+export function unreadSummary() {
+  return request.get('/api/v1/stu/unread-summary')
 }
 
 /** ★ 2026-10-21 标记会话已读 POST /api/v1/stu/conversation-read {conversationId} */
