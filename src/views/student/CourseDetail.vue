@@ -11,7 +11,8 @@
  *   ② 章节 / 作业 / 实验 / 资源全部改真接口：weeks 作章节、myTasks 过滤课程作作业与实验、
  *      resourceList 作资源；空即空态，不再有「教学大纲.pdf」等假文件。
  *   ③ 无 courseId 进入（侧栏「章节作业」直链）→ 显示选课列表，不再默认套某门课。
- *   ④ 退出课程：后端暂无退课接口 → 如实提示（不再假装提交申请）。
+ *   ④ 退出课程：走学生 PC 自有接口 DELETE /api/v1/stu/courses/{courseId}/enrollment（软退课）。
+ *      2026-12-09 修复：此处必须用路由参数 courseId，不能用只有展示字段的 info。
  */
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -552,9 +553,14 @@ async function quitCourse() {
   }
   quitting.value = true
   try {
-    await withdrawCourse(info.value.courseId)
-    ElMessage.success('已退出课程')
-    router.push({ name: 'StuCourses' })
+    // ★ 2026-12-09 修复 ZH-0029：info 只装课程展示字段，没有 courseId，
+    //   原来 withdrawCourse(undefined) 把请求打到 /undefined/enrollment，退课请求根本没正确发出。
+    //   本页课程 ID 来自路由参数 courseId.value。
+    await withdrawCourse(courseId.value)
+    ElMessage.success('已退出课程，课程列表已更新')
+    // 通知「我学的课」重新拉取；replace 掉详情页，避免浏览器返回又回到已退出的课程
+    window.dispatchEvent(new CustomEvent('stu:course-enrollment-changed'))
+    router.replace({ name: 'StuCourses' })
   } catch {
     // 404/409 等由拦截器统一提示
   } finally {

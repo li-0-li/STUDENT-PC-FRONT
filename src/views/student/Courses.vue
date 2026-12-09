@@ -143,7 +143,7 @@ function stopLivePolling() {
 }
 
 /* ---------------- 添加课程弹窗（真实接口） ----------------
- * 课程码加入：输入 6 位课程码（大写字母+数字组合，如 NK463D）→ 查询 → 课程卡 → 加入
+ * 课程码加入：输入系统生成的课程码（6 位加课码 / 8 位课程编号或开课加课码）→ 查询 → 课程卡 → 加入
  * 搜索课程：课程名 / 课程码模糊搜索（GET /api/v1/stu/courses/search，最多 10 条）→ 加入
  * 加入动作：POST /api/v1/courses/{courseId}/enroll {enrollType:'code', courseCode}（表 3-3）
  */
@@ -158,8 +158,18 @@ const codeHit = ref(null)
 /** 搜索 tab 结果列表 */
 const searchList = ref([])
 
-/** 课程码规则（2026-10-15 起）：6 位大写字母 + 数字组合，如 NK463D */
-const CODE_RE = /^[A-Z0-9]{6}$/
+/**
+ * ★ 2026-12-09 修复 ZH-0028：课程码不再写死 6 位。
+ * 系统并存三类编码，长度并不一致：
+ *   · course.course_code          教师端 6 位加课码（如 BY3002），加课接口校验的就是这一列
+ *   · course.course_no            管理端 8 位课程编号（KC + 6 位，如 KC000010）
+ *   · course_offering.join_code   管理端 8 位开课加课码（JM + 6 位，如 JM000001）
+ * 校验规则与后端 AdminCourseServiceImpl / AdminOfferingServiceImpl 的
+ * ^[A-Z0-9][A-Z0-9-]{1,19}$ 对齐：2~20 位大写字母、数字或连字符。
+ */
+const CODE_RE = /^[A-Z0-9][A-Z0-9-]{1,19}$/
+const CODE_HINT =
+  '课程码由系统生成，不区分大小写：教师发放的 6 位加课码（如 BY3002），或管理端的 8 位课程编号 / 加课码（如 KC000010、JM000001）；也可用摄像头扫教师出示的二维码。'
 
 function openAdd() {
   addTab.value = 'code'
@@ -175,7 +185,7 @@ async function lookupCode() {
   const v = courseCode.value.trim().toUpperCase()
   courseCode.value = v
   if (!CODE_RE.test(v)) {
-    ElMessage.warning('课程码格式不正确：应为 6 位大写字母/数字组合（如 NK463D）')
+    ElMessage.warning(`课程码格式不正确：应为 2–20 位字母/数字（如 BY3002、KC000010），当前输入 ${v.length} 位`)
     return
   }
   searching.value = true
@@ -183,7 +193,9 @@ async function lookupCode() {
   try {
     const list = await searchCourses(v)
     const arr = Array.isArray(list) ? list : list?.list || []
-    codeHit.value = arr.find((c) => (c.courseCode || '').toUpperCase() === v) || null
+    const eq = (x) => String(x || '').toUpperCase() === v
+    // 精确命中任一编码即可：6 位加课码 / 8 位课程编号 / 8 位开课加课码
+    codeHit.value = arr.find((c) => eq(c.courseCode) || eq(c.courseNo) || eq(c.joinCode)) || null
     if (!codeHit.value) ElMessage.warning('未找到该课程码对应的课程，请核对后重试')
   } catch {
     // 拦截器统一提示
@@ -224,11 +236,26 @@ async function doSearch() {  const v = kw.value.trim()
   }
 }
 
+/**
+ * 卡片上展示的码：优先展示学生刚输入并命中的那一个（可能是课程编号 / 开课加课码），
+ * 否则回退到 course.course_code —— 后者才是加课接口真正校验的加课码。
+ */
+function codeOf(c) {
+  const v = (courseCode.value || kw.value || '').trim().toUpperCase()
+  return [c?.joinCode, c?.courseNo, c?.courseCode].find((x) => x && String(x).toUpperCase() === v)
+    || c?.courseCode || c?.courseNo || ''
+}
+
 /** 加入课程（表 3-3：enrollType=code + courseCode，courseId 传课程实际 ID） */
 async function doJoin(c) {
   if (!c || c.enrolled) return
+  if (!c.courseId || !c.courseCode) {
+    ElMessage.warning('该课程尚未生成可用的加课码，请联系任课教师')
+    return
+  }
   joining.value = true
   try {
+    // 即使学生是用 8 位课程编号搜到的，也要回传 course.course_code， enroll 才会校验通过
     await enrollCourse(c.courseId, { enrollType: 'code', courseCode: c.courseCode })
     ElMessage.success('已加入课程：' + c.courseName)
     addVisible.value = false
@@ -292,13 +319,22 @@ async function loadAnnouncements() {
   }
 }
 
+/** ★ 2026-12-09 ZH-0029：详情页退课成功后回到本页，列表必须实时移除已退课程 */
+function onEnrollmentChanged() {
+  load()
+}
+
 onMounted(() => {
   load()
   loadAnnouncements()
   startLivePolling()
+  window.addEventListener('stu:course-enrollment-changed', onEnrollmentChanged)
 })
 
-onBeforeUnmount(stopLivePolling)
+onBeforeUnmount(() => {
+  stopLivePolling()
+  window.removeEventListener('stu:course-enrollment-changed', onEnrollmentChanged)
+})
 </script>
 
 <template>
@@ -416,9 +452,9 @@ onBeforeUnmount(stopLivePolling)
         <div class="row" style="gap: 10px">
           <el-input
             v-model="courseCode"
-            placeholder="输入教师提供的 6 位课程码，如 NK463D"
-            maxlength="6"
-            style="text-transform: uppercase; letter-spacing: 2px"
+            placeholder="输入课程码，如 BY3002 / KC000010"
+            maxlength="20"
+            style="text-transform: uppercase; letter-spacing: 1px"
             @keyup.enter="lookupCode"
           />
           <el-button type="primary" :loading="searching" @click="lookupCode">查询课程</el-button>
@@ -426,15 +462,13 @@ onBeforeUnmount(stopLivePolling)
             <BaseIcon name="qr-code" :size="14" />扫码
           </el-button>
         </div>
-        <div class="small muted mt8">
-          课程码由任课教师在课程管理中生成（大写字母 + 数字，共 6 位）；也可用摄像头扫教师出示的课程二维码。
-        </div>
+        <div class="small muted mt8">{{ CODE_HINT }}</div>
 
         <div v-if="codeHit" class="hit-card">
           <div style="flex: 1">
             <b>{{ codeHit.courseName }}</b>
             <div class="small muted" style="margin-top: 2px">
-              {{ codeHit.teacherName || '—' }} · {{ codeHit.studentCount || 0 }} 人在学 · 课程码 {{ codeHit.courseCode }}
+              {{ codeHit.teacherName || '—' }} · {{ codeHit.studentCount || 0 }} 人在学 · 课程码 {{ codeOf(codeHit) || '—' }}
             </div>
           </div>
           <el-button
@@ -453,7 +487,7 @@ onBeforeUnmount(stopLivePolling)
       <div v-else class="mt16">
         <div class="field-label">搜索课程（课程名 / 课程码）</div>
         <div class="row" style="gap: 10px">
-          <el-input v-model="kw" placeholder="如：数据结构 / NK463D" @keyup.enter="doSearch" />
+          <el-input v-model="kw" placeholder="如：数据结构 / BY3002 / KC000010" @keyup.enter="doSearch" />
           <el-button type="primary" :loading="searching" @click="doSearch">搜索</el-button>
         </div>
         <div class="stack mt12" style="gap: 10px">
@@ -462,7 +496,7 @@ onBeforeUnmount(stopLivePolling)
             <div style="flex: 1">
               <b class="small">{{ c.courseName }}</b>
               <div class="small muted" style="margin-top: 2px">
-                {{ c.teacherName || '—' }} · {{ c.studentCount || 0 }} 人在学 · {{ c.courseCode }}
+                {{ c.teacherName || '—' }} · {{ c.studentCount || 0 }} 人在学 · {{ codeOf(c) || '—' }}
               </div>
             </div>
             <el-button

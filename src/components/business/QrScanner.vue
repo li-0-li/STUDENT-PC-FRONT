@@ -4,7 +4,7 @@
  *
  * 对应《三级功能清单》· 我学的课 → 添加/退出课程 → 课程代码 / **二维码**加入课程；
  * 课堂签到（扫码签到）复用同一套取流 + jsQR 解码逻辑，通过 mode 区分取什么内容：
- *   · mode="course"（默认）识别 6 位课程码，兼容带 code 参数的链接；
+ *   · mode="course"（默认）识别课程码（6 位加课码 / 8 位课程编号或开课加课码），兼容带 code 参数的链接；
  *   · mode="raw"     原样回传二维码文本，签到场景即 signin_task.qr_token。
  *
  * 实现：getUserMedia 取摄像头 → 逐帧交给 jsQR 解码 → 命中后回调并关闭。
@@ -57,20 +57,28 @@ function close() {
   emit('update:modelValue', false)
 }
 
+/**
+ * ★ 2026-12-09 修复 ZH-0028：课程码不再只认 6 位。
+ * 系统同时存在教师端 6 位加课码（BY3002）与管理端 8 位课程编号 / 开课加课码
+ * （KC000010、JM000001），扫码内容或链接参数里出现哪一种都要能回填。
+ * 规则与 Courses.vue 的 CODE_RE 一致：2~20 位大写字母、数字或连字符。
+ */
+const CODE_RE = /^[A-Z0-9][A-Z0-9-]{1,19}$/
+
 /** 从扫码结果里取出要提交的值：raw 模式原样返回，course 模式取课程码 */
 function extractCode(raw) {
   const text = String(raw || '').trim()
   if (!text) return ''
   if (props.mode === 'raw') return text
-  // 6 位大写字母+数字（与手输规则一致）
-  const direct = text.match(/^[A-Z0-9]{6}$/)
-  if (direct) return direct[0]
-  // 形如 https://xxx/courses?code=NK463D 或 student/#/courses/add?code=NK463D
-  const byQuery = text.match(/[?&](?:code|courseCode|c)=([A-Za-z0-9]{6})/)
-  if (byQuery) return byQuery[1].toUpperCase()
-  // 兜底：文本中任意独立的 6 位大写码
-  const loose = text.match(/\b([A-Z0-9]{6})\b/)
-  return loose ? loose[1] : ''
+  const norm = (s) => String(s || '').toUpperCase()
+  // 二维码内容本身就是课程码
+  if (CODE_RE.test(norm(text))) return norm(text)
+  // 形如 https://xxx/courses?code=KC000010 或 student/#/courses/add?code=BY3002
+  const byQuery = text.match(/[?&](?:code|courseCode|c)=([A-Za-z0-9-]{2,20})/)
+  if (byQuery && CODE_RE.test(norm(byQuery[1]))) return norm(byQuery[1])
+  // 兜底：文本中独立的 6 / 8 位大写编码（必须含数字，避免把普通单词误判成课程码）
+  const loose = text.match(/\b([A-Z0-9]{6}|[A-Z0-9]{8})\b/g) || []
+  return loose.map(norm).find((s) => CODE_RE.test(s) && /\d/.test(s)) || ''
 }
 
 function tick() {
