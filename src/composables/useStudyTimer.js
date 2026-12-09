@@ -7,6 +7,7 @@
  * 口径：
  *  · 只在已登录 + 页面可见时计时，30 秒一个心跳，心跳即上报（丢一个包最多丢 30 秒）；
  *  · 场景由当前路由推断，非学习页（首页、课表、消息、个人中心…）完全不计时；
+ *    ZH-0032：取不到有效课程 ID 的页面也不计时，courseId=0 不冒充任何课程；
  *  · 路由切换、页面隐藏、组件卸载前各补一次 flush，把不足一个心跳的零头也带上；
  *  · 上报失败一律静默——采集是旁路能力，不能影响页面。
  */
@@ -25,27 +26,32 @@ function num(v) {
   return Number.isFinite(n) && n > 0 ? n : 0
 }
 
-/** 路由 → 学习场景；返回 null 表示这一页不计时 */
+/**
+ * 路由 → 学习场景；返回 null 表示这一页不计时
+ *
+ * ★ 2026-12-09 修复 ZH-0032：courseId 必须是有效课程 ID。原来多处把 num(...) 得到的 0
+ *   直接上报（练习 / AI 页甚至写死 0），0 并不指向任何课程，按课程统计时容易被兜底
+ *   逻辑错记到某门具体课程上。无课程上下文时明确不计时，绝不伪造课程归属。
+ */
 function sceneOf(route) {
   const path = String(route?.path || '')
   const query = route?.query || {}
   const params = route?.params || {}
+  let scene = null
   if (path.startsWith('/student/course-detail')) {
-    return { source: 'resource', courseId: num(params.courseId) }
+    scene = { source: 'resource', courseId: num(params.courseId) }
+  } else if (path.startsWith('/student/resource-preview')) {
+    scene = { source: query.type === 'video' ? 'video' : 'resource', courseId: num(query.courseId) }
+  } else if (path.startsWith('/student/homework') || path.startsWith('/student/submission')) {
+    scene = { source: 'homework', courseId: num(query.courseId) }
+  } else if (path.startsWith('/student/live')) {
+    scene = { source: 'class', courseId: num(query.courseId) }
+  } else if (path.startsWith('/student/wrong-book') || path.startsWith('/student/ai')) {
+    // 练习 / AI 页：带 courseId 时算该课练习时长，没带则不计时（不再写死 0）
+    scene = { source: 'practice', courseId: num(query.courseId) }
   }
-  if (path.startsWith('/student/resource-preview')) {
-    return { source: query.type === 'video' ? 'video' : 'resource', courseId: num(query.courseId) }
-  }
-  if (path.startsWith('/student/homework') || path.startsWith('/student/submission')) {
-    return { source: 'homework', courseId: num(query.courseId) }
-  }
-  if (path.startsWith('/student/live')) {
-    return { source: 'class', courseId: num(query.courseId) }
-  }
-  if (path.startsWith('/student/wrong-book') || path.startsWith('/student/ai')) {
-    return { source: 'practice', courseId: 0 }
-  }
-  return null
+  // 取不到有效课程 ID（0 / 空）的场景明确不计时，避免 courseId=0 被兜底错记到某门课
+  return scene && scene.courseId > 0 ? scene : null
 }
 
 export function useStudyTimer() {
@@ -67,7 +73,8 @@ export function useStudyTimer() {
   }
 
   function tick() {
-    if (!counting()) return
+    // 没有有效课程上下文时不累计（明确不计时），避免 courseId=0 的心跳被上报
+    if (!counting() || !scene) return
     pending += TICK_SEC
     flush()
   }
