@@ -14,7 +14,7 @@
  *   2. 左侧「历史提问」栏：拉本人 qa_record（按时间倒序），点击回看当时问答；
  *      「新对话」清空会话。
  *   3. 用户头像取真实姓名首字。
- *   4. 保留：引用来源 chips、有用/无用反馈、无依据回答的降级提示、生成中动画。
+ *   4. 保留：有用/无用反馈、通用回答口径提示、生成中动画；不再展示来源 chips。
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -38,7 +38,7 @@ const QUICK = ['这一章的重点是什么？', '用一个例子解释核心概
 const courses = ref([])
 const activeCourseId = ref(null)
 
-/** 会话轮次：{ role: 'user' | 'ai', text, refs, qaId, score, degrade, feedback } */
+/** 会话轮次：{ role: 'user' | 'ai', text, qaId, degrade, offline, feedback } */
 const turns = ref([])
 /** 历史提问记录（GET /api/v1/stu/qa-history） */
 const history = ref([])
@@ -61,80 +61,10 @@ function greet() {
   turns.value = [
     {
       role: 'ai',
-      text: '你好，有什么学习问题可以直接提问。回答仅供参考，请以教材与教师讲解为准。'
+      text: '你好，有什么学习问题可以直接提问。当前答疑为 AI 通用回答，未引用课程资料，请以教材与教师讲解为准。'
     }
   ]
   scrollToBottom()
-}
-
-/**
- * ★ 2026-10-23 引用格式统一为 { label, title }：
- *   label = 「文件名 · 第 N 段」（可读性），title = 片段原文（hover 查看）
- */
-/** 历史脏数据里偶发把文件名拼了两遍（java知识.docxjava知识.docx），这里收敛成一份 */
-function cleanFileName(raw) {
-  let v = String(raw || '').trim()
-  if (v.length > 3 && v.length % 2 === 0) {
-    const half = v.slice(0, v.length / 2)
-    if (half === v.slice(v.length / 2)) v = half
-  }
-  return v || '课件'
-}
-
-/**
- * ★ 2026-12-09 修复 ZH-0036：后端引用结构是 { sourceFile, snippet, score, locator }，
- * 其中 locator = 「第 N 段」；旧代码只认 chunkIndex/chunk，导致 locator 被丢掉，
- * 同一文件的多个片段渲染成并排的「java知识.docx」「java知识.docx」，看起来像文件名重复。
- * 现在优先用 locator，并在 normalizeRefs 里把同文件的多个位置合并成一个 chip。
- */
-function fmtRef(c) {
-  if (typeof c === 'string') return { label: c, title: c }
-  const file = cleanFileName(c?.sourceFile || c?.file)
-  const loc = String(c?.locator || '').trim()
-  const seg = c?.chunkIndex ?? c?.chunk ?? null
-  let label = file
-  if (loc) label = `${file} · ${loc}`
-  else if (seg !== null && seg !== undefined && seg !== '') label = `${file} · 第 ${Number(seg) + 1} 段`
-  const snip = c?.snippet || c?.text || ''
-  return { label, title: snip || label, file, loc }
-}
-
-/** 同一文件的多个引用合并为一条：文件名只出现一次，位置用「、」串起来 */
-function normalizeRefs(list) {
-  const out = []
-  const byFile = new Map()
-  for (const r of list || []) {
-    if (!r || !r.label) continue
-    const key = r.file || r.label
-    const exist = byFile.get(key)
-    if (!exist) {
-      const item = { ...r, locs: r.loc ? [r.loc] : [] }
-      byFile.set(key, item)
-      out.push(item)
-      continue
-    }
-    if (r.loc && !exist.locs.includes(r.loc)) exist.locs.push(r.loc)
-    if (r.title && r.title.length > String(exist.title || '').length) exist.title = r.title
-  }
-  for (const r of out) {
-    if (r.file && r.locs.length) r.label = `${r.file} · ${r.locs.join('、')}`
-  }
-  return out
-}
-
-/** qa_record.citations（JSON 原文）→ 引用 chips */
-function parseRefs(citations) {
-  if (!citations) return []
-  try {
-    const arr = JSON.parse(citations)
-    return normalizeRefs((Array.isArray(arr) ? arr : []).map(fmtRef))
-  } catch {
-    const arr = String(citations)
-      .split(/[,，]/)
-      .map((x) => x.trim())
-      .filter(Boolean)
-    return arr.map((x) => ({ label: x, title: x }))
-  }
 }
 
 /** 拉取本人课程，仅用于确定答疑历史/配额的课程范围 */
@@ -172,13 +102,11 @@ async function loadHistory() {
 
 /** 点历史项：回看当时的问答 */
 function openHistoryItem(h) {
-  const refs = parseRefs(h.citations)
   turns.value = [
     { role: 'user', text: h.question },
     {
       role: 'ai',
       text: h.answer || '（当时未生成回答）',
-      refs,
       qaId: h.qaId,
       // 历史记录同样按 provider 判定；老数据没有 provider 时退回旧口径
       degrade: h.provider ? h.provider === 'local' : Number(h.hitKnowledge) === 0,
@@ -212,8 +140,6 @@ async function ask(preset) {
 
   try {
     const data = await askQuestion({ courseId: activeCourseId.value, question: text, parentQaId })
-    const score = Number(data?.score ?? data?.topScore ?? 0)
-    const refs = normalizeRefs((data?.citations || []).map(fmtRef))
     // ★ 2026-11-05 降级判定改为看 provider：
     //   provider=local 才是「模型不可用，本条是系统话术」；
     //   模型真的答了但没引用课程资料，是正常回答，不该再打降级标签。
@@ -224,13 +150,12 @@ async function ask(preset) {
             role: 'ai',
             degrade: true,
             offline: true,
-            score,
             qaId: data?.qaId,
             text:
               data?.answer ||
               `AI 服务暂时不可用，未能回答「${text}」。请稍后重试，也可通过课程联系人向任课教师提问。`
           }
-        : { role: 'ai', text: data?.answer || '', refs, qaId: data?.qaId, score, provider: data?.provider }
+        : { role: 'ai', text: data?.answer || '', qaId: data?.qaId, provider: data?.provider }
     )
     // 提问成功后刷新历史栏
     loadHistory()
@@ -239,7 +164,6 @@ async function ask(preset) {
     turns.value.push({
       role: 'ai',
       degrade: true,
-      score: 0,
       text: `本次提问未完成：${e?.message || '请稍后重试'}`
     })
   } finally {
@@ -286,7 +210,7 @@ onMounted(async () => {
 
 <template>
   <div>
-    <PageHeader title="AI 答疑" desc="自主提问，AI 生成参考回答；请以教材与教师讲解为准">
+    <PageHeader title="AI 答疑" desc="自主提问，AI 通用回答未引用课程资料；请以教材与教师讲解为准">
       <template #actions>
         <el-button @click="router.push({ name: 'StuAnalytics' })">学情分析</el-button>
         <el-button @click="newChat"><BaseIcon name="plus" :size="14" />新对话</el-button>
@@ -341,21 +265,14 @@ onMounted(async () => {
                       AI 服务暂时不可用，本条为系统提示。请稍后重试，也可通过课程联系人向任课教师提问。
                     </span>
                     <span v-else>
-                      当前没有足够的课程资料支撑回答。建议换一种说法再问，
+                      当前回答未引用课程资料，仅供参考。建议换一种说法再问，
                       也可通过课程联系人向任课教师提问。
                     </span>
                   </div>
 
-                  <div v-else-if="t.refs && t.refs.length" class="refs">
-                    引用来源：
-                    <span v-for="(r, ri) in t.refs" :key="ri" class="chip" :title="r.title || r">
-                      {{ r.label || r }}
-                    </span>
-                  </div>
-
-                  <!-- ★ 2026-11-05 模型已作答但未挂课程资料：说明这是通用回答，不冒充「有据可查」 -->
-                  <div v-else-if="t.provider" class="refs muted">
-                    本条未引用课程资料，为 AI 通用回答，请以教材与教师讲解为准
+                  <!-- ★ ZH-0051 统一口径：AI 通用回答，未引用课程资料 -->
+                  <div v-else class="notice">
+                    本条为 AI 通用回答，未引用课程资料，请以教材与教师讲解为准
                   </div>
 
                   <div v-if="!t.degrade || t.qaId" class="fb">
@@ -536,24 +453,12 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
 }
-.refs {
+/* ★ ZH-0051 统一口径：AI 通用回答，未引用课程资料 */
+.notice {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px dashed var(--border);
   font-size: 12px;
-  color: var(--ink-500);
-}
-.refs .chip {
-  display: inline-block;
-  background: var(--brand-50);
-  color: var(--brand-700);
-  border-radius: 6px;
-  padding: 2px 8px;
-  margin: 2px 4px 0 0;
-  font-size: 11px;
-}
-/* ★ 2026-11-05 模型作答但未引用课程资料：弱化的说明行，不与「引用来源」混为一谈 */
-.refs.muted {
   color: var(--ink-400);
 }
 .fb {

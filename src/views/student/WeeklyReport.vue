@@ -133,6 +133,12 @@ function sourceLabel(src) {
   return { video: '看课视频', practice: '练习', resource: '资料阅读', other: '其他' }[src] || src || '其他'
 }
 
+/** ZH-0052：兼容历史「课程 0」及空课程名，统一展示为「未知课程」 */
+function courseNameLabel(c) {
+  const name = String(c?.courseName || '').trim()
+  return name && name !== '课程 0' ? name : '未知课程'
+}
+
 function coursePercent(sec) {
   const total = byCourse.value.reduce((a, b) => a + (Number(b.sec) || 0), 0)
   if (!total) return 0
@@ -255,7 +261,7 @@ onMounted(load)
             <div v-if="byCourse.length" class="dist">
               <div v-for="c in byCourse" :key="c.courseId" class="dist-row">
                 <div class="between small">
-                  <span class="dist-name">{{ c.courseName }}</span>
+                  <span class="dist-name">{{ courseNameLabel(c) }}</span>
                   <span class="muted">{{ Math.round((c.sec || 0) / 36) / 100 }}h · {{ coursePercent(c.sec) }}%</span>
                 </div>
                 <div class="track">
