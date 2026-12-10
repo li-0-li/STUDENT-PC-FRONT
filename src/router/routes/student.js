@@ -180,19 +180,6 @@ export default [
     }
   },
   {
-    // ★ 2026-12-02 消息中心统一：旧链接重定向到统一消息页的在线客服页签
-    path: 'student/support',
-    name: 'StuSupport',
-    redirect: { name: 'StuMessages', query: { tab: 'support' } },
-    meta: {
-      menuId: 'support',
-      title: '客服',
-      branch: `${S}-support`,
-      shared: true,
-      apis: ['3-20', '3-23', '3-24', '3-25']
-    }
-  },
-  {
     // ★ 2026-10-27 成绩单（按课程汇总 + 明细 + 班级对比）
     path: 'student/grades',
     name: 'StuGrades',

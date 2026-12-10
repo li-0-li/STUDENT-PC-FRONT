@@ -9,7 +9,7 @@
  * 显式登记用到的图标而不是全量引入，保证可 tree-shaking。
  */
 import {
-  LayoutDashboard, Users, BadgeCheck, Headphones, CalendarDays, BarChart3, ListChecks,
+  LayoutDashboard, Users, BadgeCheck, CalendarDays, BarChart3, ListChecks,
   Sparkles, Database, UploadCloud, Activity, History, Settings, BookOpen, Layers,
   GitBranch, Send, ClipboardList, FlaskConical, FileCheck, Contact, Grid3x3, FolderOpen,
   MonitorPlay, QrCode, MessageCircle, FileText, Bell, UserCheck, ChevronRight,
@@ -29,7 +29,6 @@ const ICONS = {
   'layout-dashboard': LayoutDashboard,
   users: Users,
   'badge-check': BadgeCheck,
-  headphones: Headphones,
   'calendar-days': CalendarDays,
   'bar-chart-3': BarChart3,
   'list-checks': ListChecks,
@@ -115,7 +114,7 @@ const ICONS = {
   hash: Hash,
   hand: Hand,
   scale: Scale,
-  // 实时课堂 / 客服 / 个人资料用（原型 student-live / support / shell.js 顶栏弹窗）
+  // 实时课堂 / 个人资料用（原型 student-live / shell.js 顶栏弹窗）
   timer: Timer,
   'more-horizontal': MoreHorizontal,
   pin: Pin,

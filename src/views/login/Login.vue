@@ -359,8 +359,6 @@ onMounted(async () => {
         <p class="center small muted mt16">
           还没有账号？<router-link to="/register">立即注册</router-link>（管理员账号不开放注册，由系统管理员创建）
         </p>
-        <p class="center small mt8"><router-link to="/student/support">遇到登录问题？联系客服</router-link></p>
-
         <details class="demo">
           <summary>演示账号（与服务器库同步，点击展开）</summary>
           <div class="demo-body">

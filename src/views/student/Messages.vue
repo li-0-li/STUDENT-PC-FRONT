@@ -27,7 +27,6 @@ import EmptyState from '@/components/base/EmptyState.vue'
 import ReportDialog from '@/components/business/ReportDialog.vue'
 import UserProfileCard from '@/components/business/UserProfileCard.vue'
 import Notice from './Notice.vue'
-import Support from '@/views/shared/Support.vue'
 import { useUserStore } from '@/store/user'
 import { useMessageStore } from '@/store/message'
 import {
@@ -62,13 +61,12 @@ const userStore = useUserStore()
 const msgStore = useMessageStore()
 
 /**
- * ★ 2026-12-02 消息分区统一：
- * 「我的对话 / 系统通知 / 在线客服」都收敛到本页一个消息中心，用 query.tab 切换，
- * 不再跳到独立的 Notice / 不存在的 Support 路由。侧栏「消息」与顶栏铃铛都进这一页：
+ * 消息分区：本页用 query.tab 在「我的对话 / 系统通知」间切换，
+ * 侧栏「消息」与顶栏铃铛都进这一页：
  *   侧栏 → /student/messages           （默认我的对话）
  *   铃铛 → /student/messages?tab=notice（系统通知）
  */
-const MSG_TABS = ['chat', 'notice', 'support']
+const MSG_TABS = ['chat', 'notice']
 function tabFromQuery() {
   const t = String(route.query.tab || 'chat')
   return MSG_TABS.includes(t) ? t : 'chat'
@@ -1556,16 +1554,15 @@ onUnmounted(() => {
 <template>
   <div class="msg-page">
     <PageHeader
-      :title="msgTab === 'notice' ? '消息 · 系统通知' : msgTab === 'support' ? '消息 · 在线客服' : '消息 · 我的对话'"
-      :desc="msgTab === 'chat' ? '会话列表与当前对话窗口' : '消息中心 · 一个入口切换对话、通知与客服'"
+      :title="msgTab === 'notice' ? '消息 · 系统通知' : '消息 · 我的对话'"
+      :desc="msgTab === 'chat' ? '会话列表与当前对话窗口' : '系统通知列表'"
     >
       <template #actions>
         <el-tag type="info" effect="light">{{ unreadTotal() }} 条未读</el-tag>
-        <!-- ★ 2026-12-02 消息分区统一：三个页签都在本页切换，不再跳独立路由 -->
+        <!-- 两个页签都在本页切换，不再跳独立路由 -->
         <el-radio-group v-model="msgTab" size="small" @change="onMsgTabChange">
           <el-radio-button value="chat">我的对话</el-radio-button>
           <el-radio-button value="notice">系统通知</el-radio-button>
-          <el-radio-button value="support">在线客服</el-radio-button>
         </el-radio-group>
         <template v-if="msgTab === 'chat'">
           <el-button size="small" type="primary" @click="openNew">
@@ -1916,11 +1913,8 @@ onUnmounted(() => {
       <EmptyState v-else desc="请选择左侧会话开始聊天" />
     </div>
 
-    <!-- ★ 2026-12-02 系统通知：内嵌为消息中心页签，不再跳独立页面 -->
-    <Notice v-else-if="msgTab === 'notice'" :embedded="true" />
-
-    <!-- ★ 2026-12-02 在线客服：内嵌为消息中心页签，不再跳独立页面 -->
-    <Support v-else :embedded="true" />
+    <!-- 系统通知作为消息中心页签内嵌展示 -->
+    <Notice v-else :embedded="true" />
 
     <!-- ★ 2026-12-03 头像资料卡（会话头像 / 群成员头像） -->
     <UserProfileCard

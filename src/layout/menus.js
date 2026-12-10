@@ -8,16 +8,15 @@
  * ★ 注意：学生端实际用的是下方 STUDENT_NAV（窄侧栏 5 项），上面的 MENUS.student 是原型基准，不再渲染。
  *
  * 2026-09-21 按「智能教学辅助平台-仓库骨架」的 shell.js 对齐：
- *   admin   13 项（新增 support 客服工单，位于 review 之后）
- *   teacher 16 项（新增 labpublish 发布实验、support 客服；labreview 图标 flask-conical → file-check）
- *   student 12 项（新增 notice 系统通知；lab 从 detail 之后提到之前；support 标签为「客服」）
+ *   admin   12 项（review 之后直接进入智能排课）
+ *   teacher 15 项（含 labpublish 发布实验；labreview 图标 flask-conical → file-check）
+ *   student 11 项（含 notice 系统通知；lab 从 detail 之后提到之前）
  */
 export const MENUS = {
   admin: [
     { id: 'dashboard', label: '后台管理', icon: 'layout-dashboard', href: 'admin-dashboard.html', path: '/admin/dashboard' },
     { id: 'accounts', label: '账号管理', icon: 'users', href: 'admin-accounts.html', path: '/admin/accounts' },
     { id: 'review', label: '课程审核', icon: 'badge-check', href: 'admin-review.html', path: '/admin/review' },
-    { id: 'support', label: '客服工单', icon: 'headphones', href: 'admin-support.html', path: '/admin/support' },
     { id: 'schedule', label: '智能排课', icon: 'calendar-days', href: 'admin-schedule.html', path: '/admin/schedule' },
     { id: 'analytics', label: '全校学情', icon: 'bar-chart-3', href: 'admin-analytics.html', path: '/admin/analytics' },
     { id: 'patrol', label: '课堂巡查', icon: 'list-checks', href: 'admin-patrol.html', path: '/admin/patrol' },
@@ -43,8 +42,7 @@ export const MENUS = {
     { id: 'live', label: '实时课堂', icon: 'monitor-play', href: 'teacher-live.html', path: '/teacher/live' },
     { id: 'attendance', label: '课堂签到', icon: 'qr-code', href: 'teacher-attendance.html', path: '/teacher/attendance' },
     { id: 'messages', label: '消息', icon: 'message-circle', href: 'teacher-messages.html', path: '/teacher/messages' },
-    { id: 'ai', label: 'AI 工作台', icon: 'sparkles', href: 'ai-workbench.html', path: '/teacher/ai-workbench' },
-    { id: 'support', label: '客服', icon: 'headphones', href: 'support.html?r=teacher', path: '/teacher/support' }
+    { id: 'ai', label: 'AI 工作台', icon: 'sparkles', href: 'ai-workbench.html', path: '/teacher/ai-workbench' }
   ],
   student: [
     { id: 'courses', label: '我学的课', icon: 'book-open', href: 'student-courses.html', path: '/student/courses' },
@@ -58,8 +56,7 @@ export const MENUS = {
     { id: 'attendance', label: '课堂签到', icon: 'qr-code', href: 'student-attendance.html', path: '/student/attendance' },
     { id: 'messages', label: '消息', icon: 'message-circle', href: 'student-messages.html', path: '/student/messages' },
     { id: 'notice', label: '系统通知', icon: 'bell', href: 'student-notice.html', path: '/student/notice' },
-    { id: 'ai', label: 'AI 答疑', icon: 'sparkles', href: 'student-ai.html', path: '/student/ai' },
-    { id: 'support', label: '客服', icon: 'headphones', href: 'support.html', path: '/student/support' }
+    { id: 'ai', label: 'AI 答疑', icon: 'sparkles', href: 'student-ai.html', path: '/student/ai' }
   ]
 }
 
@@ -85,12 +82,10 @@ export const SHARED_PAGES = [
   'pc/login.html',
   'pc/register.html',
   'pc/forgot-password.html',
-  'pc/support.html',
   'pc/resource-preview.html',
   'mp/app-login.html',
   'mp/register.html',
   'mp/forgot-password.html',
-  'mp/app-support.html',
   'mp/resource-view.html',
   'mp/app-change-phone.html',
   'mp/app-change-pwd.html',
@@ -146,7 +141,7 @@ export const STUDENT_NAV = [
     label: '消息',
     icon: 'message-circle',
     path: '/student/messages',
-    children: ['messages', 'notice', 'support']
+    children: ['messages', 'notice']
   },
   { id: 'ai', label: '答疑', icon: 'sparkles', path: '/student/ai', children: ['ai', 'analytics', 'wrongbook'] }
   // ★ 2026-11-24 移除侧栏「个人中心」：个人资料已在顶栏头像下拉中，避免重复入口。

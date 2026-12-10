@@ -3,7 +3,7 @@
  *
  * POST /api/v1/reports
  *   body: { targetType, targetId?, targetUserId?, reason, evidenceUrl? }
- *   targetType 合法值（后端校验）：chat_message / qa_record / support_message / user
+ *   targetType 由后端校验；当前页面使用 chat_message / qa_record / user
  *   重复举报同一对象（未处理）返回 409；成功后 admin 侧「举报处理」可见。
  *
  * 契约表号：表 2-27 举报提交（学生端）

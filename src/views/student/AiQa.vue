@@ -241,7 +241,7 @@ async function ask(preset) {
             qaId: data?.qaId,
             text:
               data?.answer ||
-              `AI 服务暂时不可用，未能回答「${text}」。请稍后重试，或到「客服」提交问题由任课教师解答。`
+              `AI 服务暂时不可用，未能回答「${text}」。请稍后重试，也可通过课程联系人向任课教师提问。`
           }
         : { role: 'ai', text: data?.answer || '', refs, qaId: data?.qaId, score, provider: data?.provider }
     )
@@ -366,11 +366,11 @@ onMounted(async () => {
                   <div v-if="t.degrade" class="degrade">
                     <BaseIcon name="circle-alert" :size="15" class="warn" />
                     <span v-if="t.offline">
-                      AI 服务暂时不可用，本条为系统提示。请稍后重试，或到「客服」提交问题由任课教师解答。
+                      AI 服务暂时不可用，本条为系统提示。请稍后重试，也可通过课程联系人向任课教师提问。
                     </span>
                     <span v-else>
                       知识库最高匹配度低于可信阈值（60%）。按照平台约定，AI 不做无依据生成——
-                      建议换一种说法再问，或到「客服」提交问题由任课教师解答。
+                      建议换一种说法再问，也可通过课程联系人向任课教师提问。
                     </span>
                   </div>
 

@@ -2,11 +2,10 @@
 /**
  * 业务层组件：内容举报弹窗（跨页面共享）
  *
- * 使用场景（targetType 取后端校验的 4 值）：
- *   chat_message    消息举报（Messages 页，气泡 hover）
- *   qa_record       AI 回答举报（AI 答疑页）
- *   support_message 客服消息举报（客服页）
- *   user            用户举报（个人中心 / 会话对方）
+ * 使用场景：
+ *   chat_message  消息举报（Messages 页，气泡 hover）
+ *   qa_record     AI 回答举报（AI 答疑页）
+ *   user          用户举报（个人中心 / 会话对方）
  *
  * 提交成功 emit('saved')；409（重复举报未处理）等错误由 request.js 拦截器统一提示。
  * 接口：POST /api/v1/reports（stu-pc 模块）
@@ -18,7 +17,7 @@ import { submitReport } from '@/api/student/report'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  /** chat_message | qa_record | support_message | user */
+  /** chat_message | qa_record | user */
   targetType: { type: String, default: 'chat_message' },
   targetId: { type: [Number, String], default: null },
   targetUserId: { type: [Number, String], default: null },

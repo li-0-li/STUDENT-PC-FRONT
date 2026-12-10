@@ -274,7 +274,7 @@ async function doCancel() {
   let pwdInput = ''
   try {
     const r = await ElMessageBox.prompt(
-      '注销后账号将不可登录，学习记录保留 30 天，期间可联系客服恢复。请输入登录密码确认注销：',
+      '注销后账号将不可登录，学习记录保留 30 天。请输入登录密码确认注销：',
       '注销账户',
       {
         confirmButtonText: '确定注销',
