@@ -45,10 +45,6 @@ import {
   forwardMessage,
   conversationMembers,
   searchMessages,
-  favoriteList,
-  favoriteIds,
-  addFavorite,
-  removeFavorite,
   inviteCandidates,
   inviteMembers,
   kickMember,
@@ -971,103 +967,6 @@ function roleTag(role) {
   return { owner: '群主', admin: '管理员', member: '成员' }[role] || '成员'
 }
 
-/* ---------------- ★ 2026-11-20 消息收藏（message_favorite 直连，无需新表） ---------------- */
-const favSet = ref(new Set())
-const favDrawer = ref(false)
-const favList = ref([])
-const favLoading = ref(false)
-const favKw = ref('')
-const favTotal = ref(0)
-
-function isFav(m) {
-  return m?.id != null && favSet.value.has(Number(m.id))
-}
-
-/** 拉取本人已收藏的消息 id，点亮气泡上的星标 */
-async function loadFavIds() {
-  try {
-    const r = await favoriteIds()
-    const arr = Array.isArray(r) ? r : r?.list || []
-    favSet.value = new Set(arr.map(Number))
-  } catch {
-    // 收藏集合拉不到不影响聊天主流程
-  }
-}
-
-async function toggleFav(m) {
-  if (!m?.id) return
-  const id = Number(m.id)
-  const had = favSet.value.has(id)
-  try {
-    if (had) {
-      await removeFavorite(id)
-      favSet.value.delete(id)
-      ElMessage.success('已取消收藏')
-    } else {
-      await addFavorite(id)
-      favSet.value.add(id)
-      ElMessage.success('已收藏，可在「收藏」里查看')
-    }
-    favSet.value = new Set(favSet.value)
-  } catch (e) {
-    ElMessage.error((had ? '取消收藏失败：' : '收藏失败：') + (e?.message || ''))
-  }
-}
-
-async function openFavorites() {
-  favDrawer.value = true
-  await loadFavorites()
-}
-
-async function loadFavorites() {
-  favLoading.value = true
-  try {
-    const r = await favoriteList({ kw: favKw.value.trim() || undefined, limit: 100 })
-    favList.value = Array.isArray(r?.list) ? r.list : Array.isArray(r) ? r : []
-    favTotal.value = Number(r?.total) || favList.value.length
-  } catch (e) {
-    favList.value = []
-    ElMessage.warning('收藏列表加载失败：' + (e?.message || ''))
-  } finally {
-    favLoading.value = false
-  }
-}
-
-async function unfavFromDrawer(row) {
-  try {
-    await removeFavorite(row.messageId)
-    favSet.value.delete(Number(row.messageId))
-    favSet.value = new Set(favSet.value)
-    favList.value = favList.value.filter((x) => Number(x.messageId) !== Number(row.messageId))
-    favTotal.value = Math.max(0, favTotal.value - 1)
-    ElMessage.success('已取消收藏')
-  } catch (e) {
-    ElMessage.error('取消收藏失败：' + (e?.message || ''))
-  }
-}
-
-/** 收藏项 → 跳到原会话并闪一下那条消息 */
-async function gotoFavorite(row) {
-  const c = convs.value.find((x) => Number(x.id) === Number(row.conversationId))
-  if (!c) {
-    ElMessage.warning('原会话已不在列表里（可能已退出或被移出群聊）')
-    return
-  }
-  favDrawer.value = false
-  await pickConv(c)
-  await nextTick()
-  await locateMsg({ id: row.messageId })
-}
-
-/** 收藏项的内容摘要（附件按类型出占位 + 文件名） */
-function favPreview(row) {
-  const t = String(row?.msgType || '')
-  if (t === 'image') return '[图片]'
-  if (t === 'video') return '[视频]' + (row?.fileName ? ' ' + row.fileName : '')
-  if (t === 'file') return '[文件]' + (row?.fileName ? ' ' + row.fileName : '')
-  return row?.content || ''
-}
-
 /* ---------------- ★ 2026-11-20 群管理（群主移出 / 解散 / 邀请成员） ---------------- */
 const ownerId = computed(() => {
   const o = members.value.find((x) => String(x.role) === 'owner')
@@ -1641,8 +1540,6 @@ onMounted(async () => {
     if (c) await pickConv(c)
   }
   scrollBottom()
-  // ★ 2026-11-20 点亮已收藏消息的星标（失败静默，不影响聊天）
-  loadFavIds()
   // ★ 2026-10-21 静默刷新会话未读/最后消息
   // ★ 2026-11-12 间隔 8s → 3s：红点、最后消息、当前会话的新消息都要「几乎即时」。
   // 代价是每 3 秒 1 次列表请求 + 1 次未读请求（与侧栏定时器经 store 合并），
@@ -1661,8 +1558,6 @@ onUnmounted(() => {
     <PageHeader
       :title="msgTab === 'notice' ? '消息 · 系统通知' : msgTab === 'support' ? '消息 · 在线客服' : '消息 · 我的对话'"
       :desc="msgTab === 'chat' ? '会话列表与当前对话窗口' : '消息中心 · 一个入口切换对话、通知与客服'"
-      back
-      back-to="/student/courses"
     >
       <template #actions>
         <el-tag type="info" effect="light">{{ unreadTotal() }} 条未读</el-tag>
@@ -1676,10 +1571,6 @@ onUnmounted(() => {
           <el-button size="small" type="primary" @click="openNew">
             <BaseIcon name="plus" :size="13" />发起会话
           </el-button>
-          <el-button size="small" title="我收藏的消息" @click="openFavorites">
-            <BaseIcon name="star" :size="14" />收藏
-          </el-button>
-          <el-button size="small" @click="load"><BaseIcon name="refresh-cw" :size="14" />刷新</el-button>
         </template>
       </template>
     </PageHeader>
@@ -1925,17 +1816,10 @@ onUnmounted(() => {
                 </span>
               </div>
 
-              <!-- 消息操作：复制 / 撤回（自己发的）/ 删除（仅自己可见） -->
+              <!-- 消息操作：引用 / 转发 / 复制 / 撤回（自己发的）/ 删除（仅自己可见） -->
               <div v-if="m.id" class="msg-ops">
                 <span title="引用回复" @click.stop="startReply(m)">
                   <BaseIcon name="quote" :size="11" />
-                </span>
-                <span
-                  :title="isFav(m) ? '取消收藏' : '收藏这条消息'"
-                  :class="{ 'fav-on': isFav(m) }"
-                  @click.stop="toggleFav(m)"
-                >
-                  <BaseIcon :name="isFav(m) ? 'star' : 'star-off'" :size="11" />
                 </span>
                 <span title="转发" @click.stop="openForward(m)">
                   <BaseIcon name="send" :size="11" />
@@ -2134,44 +2018,6 @@ onUnmounted(() => {
         <el-button @click="openInvite"><BaseIcon name="user-plus" :size="14" />邀请成员</el-button>
         <el-button v-if="iAmOwner" type="danger" plain @click="dissolveGroup">解散群聊</el-button>
         <el-button @click="memberDrawer = false">关闭</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- ★ 2026-11-20 我的收藏（message_favorite） -->
-    <el-dialog v-model="favDrawer" title="我的收藏" width="560px">
-      <div class="fav-bar">
-        <el-input
-          v-model="favKw"
-          placeholder="按内容或文件名搜索收藏"
-          clearable
-          @keyup.enter="loadFavorites"
-        />
-        <el-button type="primary" :loading="favLoading" @click="loadFavorites">搜索</el-button>
-      </div>
-      <div v-loading="favLoading" class="fav-body">
-        <div v-if="favList.length" class="fav-list">
-          <div v-for="row in favList" :key="row.favoriteId" class="fav-row">
-            <div class="fav-main">
-              <div class="fav-meta">
-                <b>{{ row.senderName || '对方' }}</b>
-                <span class="small muted">{{ row.convTitle || (row.convType === 'direct' ? '私聊' : '群聊') }}</span>
-                <span class="small muted">{{ row.sendTime }}</span>
-              </div>
-              <div class="fav-text">{{ favPreview(row) }}</div>
-            </div>
-            <div class="fav-ops">
-              <el-link type="primary" :underline="false" @click="gotoFavorite(row)">定位</el-link>
-              <el-link type="info" :underline="false" @click="unfavFromDrawer(row)">取消收藏</el-link>
-            </div>
-          </div>
-        </div>
-        <div v-else-if="!favLoading" class="small muted" style="padding: 18px 0; text-align: center">
-          {{ favKw ? '没有匹配的收藏' : '还没有收藏任何消息，气泡上点星标即可收藏' }}
-        </div>
-      </div>
-      <div class="small muted" style="margin-top: 8px">共 {{ favTotal }} 条收藏</div>
-      <template #footer>
-        <el-button @click="favDrawer = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -3023,58 +2869,14 @@ onUnmounted(() => {
   justify-content: center;
 }
 
-/* ★ 2026-11-20 消息收藏 / 邀请成员 */
-.fav-bar,
+/* ★ 邀请成员 */
 .inv-bar {
   display: flex;
   gap: 8px;
   margin-bottom: 10px;
 }
-.fav-body,
 .inv-body {
   min-height: 80px;
-}
-.fav-list {
-  max-height: 340px;
-  overflow-y: auto;
-}
-.fav-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 10px 2px;
-  border-bottom: 1px solid var(--line, #f1f5f9);
-}
-.fav-row:last-child {
-  border-bottom: none;
-}
-.fav-main {
-  flex: 1;
-  min-width: 0;
-}
-.fav-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  margin-bottom: 4px;
-}
-.fav-text {
-  font-size: 13px;
-  color: var(--ink-600, #334155);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  word-break: break-all;
-}
-.fav-ops {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  flex: none;
 }
 .inv-group {
   display: flex;
@@ -3089,10 +2891,6 @@ onUnmounted(() => {
 .inv-name {
   margin-right: 8px;
 }
-.msg-ops .fav-on {
-  color: #d48806;
-}
-
 /* ★ 2026-10-28 群成员列表 */
 .mem-list {
   max-height: 320px;
