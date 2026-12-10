@@ -71,11 +71,12 @@ const statusText = computed(() => {
   const s = String(detail.value?.status || task.value?.subStatus || '').toUpperCase()
   if (s === 'GRADED') return '已批阅'
   if (s === 'SUBMITTED') return '待批阅'
+  if (s === 'REVISION') return '已退回'
   if (overdue.value) return '已截止'
   return '待提交'
 })
 const statusType = computed(() => ({
-  已批阅: 'success', 待批阅: 'info', 已截止: 'info', 待提交: 'warning'
+  已批阅: 'success', 待批阅: 'info', 已退回: 'danger', 已截止: 'info', 待提交: 'warning'
 })[statusText.value])
 const hasReport = computed(() => !!(detail.value?.subId || task.value?.subId))
 
