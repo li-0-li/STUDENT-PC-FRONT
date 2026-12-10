@@ -10,7 +10,6 @@
  *   · 表 5-18 GET /api/v1/admin/ai-call-logs  → （备用，逐次审计）
  *
  * 仍为演示值的部分（**无接口，非 M-D 域**，页面上已用「演示」标注，不假装真实）：
- *   · 知识库命中率 / 已索引课程 —— 需要按课程聚合的索引统计接口
  *   · 敏感词拦截 —— `sensitive_word` 属 **M-A** 域（MD §8.10 只做聚合展示）
  *   · 模型与配额配置 —— 读写属 **M-A** 的 `biz_config`
  */
@@ -113,12 +112,6 @@ async function load() {
 }
 
 /* ---------------- 以下为无接口、按原型展示的静态内容 ---------------- */
-const indexRows = ref([
-  { course: '数据结构', resources: 48, state: '已索引', tag: 'success', hit: '91.2%', action: '重建' },
-  { course: '高等数学 A', resources: 36, state: '已索引', tag: 'success', hit: '88.5%', action: '重建' },
-  { course: '操作系统', resources: 29, state: '索引过期', tag: 'warning', hit: '76.3%', action: '重建' },
-  { course: '软件工程导论', resources: 12, state: '构建失败', tag: 'danger', hit: '—', action: '查看日志' }
-])
 const wordGroups = [
   { label: '政治敏感 ×12', tag: 'danger' },
   { label: '辱骂攻击 ×35', tag: 'warning' },
@@ -133,7 +126,6 @@ const configs = [
   ['当前引擎', '本地算法引擎（TF-IDF + 规则）'],
   ['大模型适配器', '未启用（DeepSeek / 通义 预留）'],
   ['主观题评分权重', '关键词 40% · 语义 40% · 结构 20%'],
-  ['答疑降级阈值', '知识库命中率 < 60% → 建议咨询教师'],
   ['AI 查重阈值', '相似度 ≥ 80% 标红预警']
 ]
 
@@ -142,7 +134,7 @@ onMounted(load)
 
 <template>
   <div v-loading="loading">
-    <PageHeader title="AI 工作台（管理端）" desc="AI 调用量、知识库索引与模型配额">
+    <PageHeader title="AI 工作台（管理端）" desc="AI 调用量、调用趋势与模型配额">
       <template #actions>
         <el-tag type="success" effect="light">AI 服务运行正常</el-tag>
         <el-button><BaseIcon name="settings-2" :size="15" />模型配置</el-button>
@@ -160,42 +152,17 @@ onMounted(load)
     />
 
     <!-- ① 指标卡：第一张是真实数据，其余为演示值（页面上已标注） -->
-    <div class="grid g4">
+    <div class="grid g2">
       <StatCard
         label="今日 AI 调用"
         :value="todayCalls == null ? '—' : todayCalls.toLocaleString()"
         :trend="todayBreakdown"
       />
-      <StatCard label="知识库命中率" value="87.4%" trend="演示值 · 需索引统计接口" />
-      <StatCard label="已索引课程" value="126 / 132" trend="演示值 · 需索引统计接口" />
       <StatCard label="敏感词拦截（今日）" value="37" tone="warning" trend="演示值 · 属 M-A 域" />
     </div>
 
-    <!-- ② 索引状态 + 敏感词 -->
-    <div class="grid g2 mt16">
-      <el-card shadow="never">
-        <div class="between">
-          <div class="card-title no-margin">知识库索引状态</div>
-          <el-button size="small"><BaseIcon name="refresh-cw" :size="14" />全量重建</el-button>
-        </div>
-        <el-table :data="indexRows" class="mt12" style="width: 100%">
-          <el-table-column prop="course" label="课程" />
-          <el-table-column prop="resources" label="资源数" width="76" />
-          <el-table-column label="索引状态" width="100">
-            <template #default="{ row }">
-              <el-tag :type="row.tag" size="small" effect="light">{{ row.state }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="hit" label="命中率" width="80" />
-          <el-table-column label="操作" width="90" align="right">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small">{{ row.action }}</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div class="small muted mt8">本区块为演示值（按课程聚合的索引统计接口尚未提供）</div>
-      </el-card>
-
+    <!-- ② 敏感词聚合 -->
+    <div class="mt16">
       <el-card shadow="never">
         <div class="between">
           <div class="card-title no-margin">敏感词库管理</div>

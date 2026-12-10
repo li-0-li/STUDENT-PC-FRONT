@@ -8,12 +8,13 @@
  *   ★ 2026-10-19 新增：GET /api/v1/stu/qa-history（stu-pc 模块，本人答疑历史）
  * 对应原型：ui-prototype/pc/student-ai.html（1:1 还原，★ 2026-10-19 按学习通 AI 助教改版）
  *
- * ★ 2026-10-19 改版要点（参考学习通 / 雨课堂 AI 助教）：
- *   1. **知识库 = 我的课程（动态拉取）**，不再写死 3 门课；支持 ?courseId= 直达
- *   2. **左侧「历史提问」栏**：拉本人 qa_record（按时间倒序），点击回看当时问答；
- *      「新对话」清空会话。「历史」是本次改版最像成熟产品的一部分。
- *   3. 用户头像取真实姓名首字（原来写死「黎」）
- *   4. 保留：引用来源 chips、有用/无用反馈、命中率低于 60% 的降级提示、检索动画
+ * 交互要点：
+ *   1. 课程范围仅作后端历史与配额的内部过滤条件，不再向用户展示课程选择器；
+ *      支持 ?courseId= 直达指定课程。
+ *   2. 左侧「历史提问」栏：拉本人 qa_record（按时间倒序），点击回看当时问答；
+ *      「新对话」清空会话。
+ *   3. 用户头像取真实姓名首字。
+ *   4. 保留：引用来源 chips、有用/无用反馈、无依据回答的降级提示、生成中动画。
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -33,10 +34,9 @@ const userStore = useUserStore()
 /** 通用快捷问题（各课程通用，不写死某门课） */
 const QUICK = ['这一章的重点是什么？', '用一个例子解释核心概念', '有哪些常见易错点？']
 
-/** 知识库 = 我的课程（动态） */
-const kbList = ref([])
-const kbKey = ref(null)
-const kb = computed(() => kbList.value.find((k) => k.courseId === kbKey.value) || kbList.value[0] || null)
+/** 答疑课程范围（内部过滤条件，不在界面展示选择器） */
+const courses = ref([])
+const activeCourseId = ref(null)
 
 /** 会话轮次：{ role: 'user' | 'ai', text, refs, qaId, score, degrade, feedback } */
 const turns = ref([])
@@ -56,22 +56,14 @@ function scrollToBottom() {
   })
 }
 
-/** 开场白（新对话 / 切换知识库时） */
+/** 开场白（新对话） */
 function greet() {
-  turns.value = kb.value
-    ? [
-        {
-          role: 'ai',
-          text: `已选择「${kb.value.courseName}」知识库。直接提问即可，我会基于该课程资源检索作答并附引用来源；命中率低时会建议你咨询教师。`,
-          refs: [`知识库范围 · ${kb.value.courseName}`]
-        }
-      ]
-    : [
-        {
-          role: 'ai',
-          text: '你还没有已选课程。加入课程后，即可选择课程知识库进行提问。'
-        }
-      ]
+  turns.value = [
+    {
+      role: 'ai',
+      text: '你好，有什么学习问题可以直接提问。回答仅供参考，请以教材与教师讲解为准。'
+    }
+  ]
   scrollToBottom()
 }
 
@@ -145,42 +137,37 @@ function parseRefs(citations) {
   }
 }
 
-/** 拉我的课程作知识库 */
-async function loadKb() {
+/** 拉取本人课程，仅用于确定答疑历史/配额的课程范围 */
+async function loadCourses() {
   try {
     const d = await myCourses()
     const arr = Array.isArray(d) ? d : d?.list || []
-    kbList.value = arr.map((c) => ({ courseId: c.courseId, courseName: c.courseName }))
+    courses.value = arr.map((c) => ({ courseId: c.courseId, courseName: c.courseName }))
     const qid = Number(route.query.courseId)
-    kbKey.value = kbList.value.some((k) => k.courseId === qid)
+    activeCourseId.value = courses.value.some((c) => c.courseId === qid)
       ? qid
-      : (kbList.value[0]?.courseId ?? null)
+      : (courses.value[0]?.courseId ?? null)
   } catch {
-    kbList.value = []
+    courses.value = []
+    activeCourseId.value = null
   }
 }
 
-/** 拉历史提问（本人，按课程过滤） */
+/** 拉历史提问（本人，按当前课程过滤） */
 async function loadHistory() {
-  if (!kb.value) {
+  if (!activeCourseId.value) {
     history.value = []
     return
   }
   loadingHistory.value = true
   try {
-    const d = await qaHistory(kb.value.courseId)
+    const d = await qaHistory(activeCourseId.value)
     history.value = Array.isArray(d) ? d : d?.list || []
   } catch {
     history.value = []
   } finally {
     loadingHistory.value = false
   }
-}
-
-/** 切换知识库：重置会话 + 重新拉历史 */
-function switchKb() {
-  greet()
-  loadHistory()
 }
 
 /** 点历史项：回看当时的问答 */
@@ -193,7 +180,7 @@ function openHistoryItem(h) {
       text: h.answer || '（当时未生成回答）',
       refs,
       qaId: h.qaId,
-      // ★ 2026-11-05 历史记录同样按 provider 判定；老数据没有 provider 时退回 hit_knowledge 口径
+      // 历史记录同样按 provider 判定；老数据没有 provider 时退回旧口径
       degrade: h.provider ? h.provider === 'local' : Number(h.hitKnowledge) === 0,
       offline: h.provider === 'local'
     }
@@ -211,8 +198,8 @@ async function ask(preset) {
   const text = String(preset ?? input.value ?? '').trim()
   if (!text) return
   if (asking.value) return
-  if (!kb.value) {
-    ElMessage.warning('请先加入课程，再使用课程知识库提问')
+  if (!activeCourseId.value) {
+    ElMessage.warning('请先加入课程后再提问')
     return
   }
 
@@ -224,12 +211,12 @@ async function ask(preset) {
   const parentQaId = [...turns.value].reverse().find((t) => t.role === 'ai' && t.qaId)?.qaId
 
   try {
-    const data = await askQuestion({ courseId: kb.value.courseId, question: text, parentQaId })
+    const data = await askQuestion({ courseId: activeCourseId.value, question: text, parentQaId })
     const score = Number(data?.score ?? data?.topScore ?? 0)
     const refs = normalizeRefs((data?.citations || []).map(fmtRef))
     // ★ 2026-11-05 降级判定改为看 provider：
     //   provider=local 才是「模型不可用，本条是系统话术」；
-    //   模型真的答了但没引用课程资料，是正常回答，不该再打「知识库未命中」的降级标签。
+    //   模型真的答了但没引用课程资料，是正常回答，不该再打降级标签。
     const offline = data?.provider === 'local'
     turns.value.push(
       offline
@@ -281,7 +268,7 @@ function openReport(t) {
 /** 反馈：有用 / 无用（表 3-10） */
 async function fb(turn, type) {  if (turn.feedback === type) return
   turn.feedback = type
-  ElMessage.success(type === 'up' ? '感谢反馈，已记录为「有用」' : '已记录，我们会优化该知识点的检索')
+  ElMessage.success(type === 'up' ? '感谢反馈，已记录为「有用」' : '已记录，感谢反馈')
   if (!turn.qaId) return
   try {
     await qaFeedback(turn.qaId, { feedback: type === 'up' ? 'useful' : 'useless' })
@@ -291,7 +278,7 @@ async function fb(turn, type) {  if (turn.feedback === type) return
 }
 
 onMounted(async () => {
-  await loadKb()
+  await loadCourses()
   greet()
   loadHistory()
 })
@@ -299,23 +286,9 @@ onMounted(async () => {
 
 <template>
   <div>
-    <PageHeader title="AI 答疑" desc="基于课程知识库检索作答，回答附引用来源；命中率低时建议咨询教师">
+    <PageHeader title="AI 答疑" desc="自主提问，AI 生成参考回答；请以教材与教师讲解为准">
       <template #actions>
         <el-button @click="router.push({ name: 'StuAnalytics' })">学情分析</el-button>
-        <el-select
-          v-if="kbList.length"
-          v-model="kbKey"
-          style="width: 220px"
-          placeholder="选择知识库"
-          @change="switchKb"
-        >
-          <el-option
-            v-for="k in kbList"
-            :key="k.courseId"
-            :label="k.courseName + ' 知识库'"
-            :value="k.courseId"
-          />
-        </el-select>
         <el-button @click="newChat"><BaseIcon name="plus" :size="14" />新对话</el-button>
       </template>
     </PageHeader>
@@ -327,7 +300,7 @@ onMounted(async () => {
         <div class="hist-list">
           <div v-if="loadingHistory" class="hist-empty">加载中…</div>
           <div v-else-if="!history.length" class="hist-empty">
-            {{ kbList.length ? '暂无提问记录，右侧直接提问即可' : '暂无已选课程' }}
+            {{ courses.length ? '暂无提问记录，右侧直接提问即可' : '暂无已选课程' }}
           </div>
           <div
             v-for="h in history"
@@ -338,7 +311,6 @@ onMounted(async () => {
             <div class="h-q">{{ h.question }}</div>
             <div class="h-meta">
               <span>{{ h.createdAt }}</span>
-              <span v-if="Number(h.hitKnowledge) === 0" class="h-tag">未命中</span>
             </div>
           </div>
         </div>
@@ -369,8 +341,8 @@ onMounted(async () => {
                       AI 服务暂时不可用，本条为系统提示。请稍后重试，也可通过课程联系人向任课教师提问。
                     </span>
                     <span v-else>
-                      知识库最高匹配度低于可信阈值（60%）。按照平台约定，AI 不做无依据生成——
-                      建议换一种说法再问，也可通过课程联系人向任课教师提问。
+                      当前没有足够的课程资料支撑回答。建议换一种说法再问，
+                      也可通过课程联系人向任课教师提问。
                     </span>
                   </div>
 
@@ -409,7 +381,7 @@ onMounted(async () => {
               <span class="icon-box"><BaseIcon name="sparkles" :size="16" /></span>
               <div class="bubble">
                 <span class="typing"><i /><i /><i /></span>
-                <span class="small muted">正在检索课程知识库…</span>
+                <span class="small muted">正在生成回答…</span>
               </div>
             </div>
           </div>
@@ -420,11 +392,11 @@ onMounted(async () => {
           <div class="row">
             <el-input
               v-model="input"
-              placeholder="基于课程知识库提问……"
-              :disabled="!kb"
+              :placeholder="activeCourseId ? '请输入学习问题……' : '请先加入课程后再提问'"
+              :disabled="!activeCourseId"
               @keydown.enter.prevent="ask()"
             />
-            <el-button type="primary" :loading="asking" :disabled="!kb" @click="ask()">
+            <el-button type="primary" :loading="asking" :disabled="!activeCourseId" @click="ask()">
               <BaseIcon name="send" :size="15" />提问
             </el-button>
           </div>
@@ -432,7 +404,7 @@ onMounted(async () => {
             <button v-for="(q, i) in QUICK" :key="i" @click="ask(q)">{{ q }}</button>
           </div>
           <div class="small muted mt8">
-            回答基于所选课程知识库检索生成并附引用；命中率低时建议咨询教师。
+            回答仅供参考，请以教材与教师讲解为准。
             每日提问上限 50 次（课程另设配额时取较小值），超限次日恢复。
           </div>
         </div>
@@ -504,12 +476,6 @@ onMounted(async () => {
   margin-top: 3px;
   font-size: 11px;
   color: var(--ink-400);
-}
-.hist-item .h-tag {
-  color: var(--warning);
-  background: var(--warning-soft, #fef3c7);
-  border-radius: 4px;
-  padding: 0 5px;
 }
 .chat-wrap {
   height: calc(100vh - 300px);
