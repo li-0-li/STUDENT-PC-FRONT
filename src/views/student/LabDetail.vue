@@ -207,10 +207,15 @@ const annotations = computed(() => {
       return [{ text: raw }]
     }
   }
+  const toRows = (list) => list.map((a) => ({
+    text: typeof a === 'string' ? a : (a?.content || a?.text || a?.comment || JSON.stringify(a))
+  })).filter((a) => a.text)
   if (Array.isArray(obj)) {
-    return obj.map((a) => ({
-      text: typeof a === 'string' ? a : (a?.content || a?.text || a?.comment || JSON.stringify(a))
-    })).filter((a) => a.text)
+    return toRows(obj)
+  }
+  // 教师端新形态 {"notes":[…],"rubric":[…]}：rubric 是评分分项，不属于「教师批注」，不能外泄
+  if (obj && Array.isArray(obj.notes)) {
+    return toRows(obj.notes)
   }
   if (typeof obj === 'object') {
     return Object.entries(obj)
