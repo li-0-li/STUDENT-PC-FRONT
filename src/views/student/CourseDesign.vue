@@ -36,24 +36,137 @@ const total = ref(0)
 const detail = ref(null)
 const loadError = ref('')
 const courses = ref([])
-const query = ref({ courseId: '', status: '' })
+const query = ref({ courseId: '' })
 const pageNum = ref(1)
 const pageSize = ref(20)
 
+/**
+ * 课程设计状态口径：
+ * - not_submitted / none 是接口合成值（本人没有提交记录），不是数据库枚举；
+ * - draft~appealing 来自 submission.status；课程设计提交固定写 submitted，走人工批改；
+ * - queued / grading / manual / appealing 属于通用状态兼容展示，当前课程设计流程不主动产生。
+ */
+const NOT_SUBMITTED_STATUS = {
+  text: '未提交',
+  type: 'warning',
+  definition: '教师已发布课程设计，但本人没有正式提交记录。',
+  trigger: '发布后尚未提交；暂存草稿不算正式提交。',
+  flow: '学生提交后进入「已提交，待批改」。',
+  action: '在截止前填写说明并上传成果；逾期仅在课程允许逾期时可提交。',
+  display: '列表卡片与详情顶部显示黄色「未提交」标签，详情页展示提交表单。',
+  canSubmit: true
+}
 const STATUS = {
-  none: { text: '未提交', type: 'warning' },
-  draft: { text: '未提交', type: 'warning' },
-  submitted: { text: '已提交，待批改', type: 'info' },
-  queued: { text: '批改中', type: 'info' },
-  grading: { text: '批改中', type: 'info' },
-  manual: { text: '待人工复核', type: 'info' },
-  appealing: { text: '申诉中', type: 'warning' },
-  returned: { text: '已退回', type: 'danger' },
-  finished: { text: '已批改', type: 'success' }
+  not_submitted: NOT_SUBMITTED_STATUS,
+  none: NOT_SUBMITTED_STATUS,
+  draft: {
+    text: '草稿（未提交）',
+    type: 'warning',
+    definition: '存在暂存草稿，但尚未生成正式提交版本。',
+    trigger: '学生保存草稿后未点击提交。',
+    flow: '正式提交后进入「已提交，待批改」；草稿本身不进入批改。',
+    action: '可继续编辑并提交。',
+    display: '列表卡片与详情顶部显示黄色「草稿（未提交）」标签，详情页展示可编辑表单。',
+    canSubmit: true
+  },
+  submitted: {
+    text: '已提交，待批改',
+    type: 'info',
+    definition: '本人已生成正式提交版本，等待教师人工批改。',
+    trigger: '点击「提交课程设计」且服务端写入新版本。',
+    flow: '教师开始批改后进入「批改中」；教师退回后进入「已退回」。',
+    action: '等待教师批改；不能自行修改，如需修改请联系教师退回。',
+    display: '列表卡片与详情顶部显示蓝色「已提交，待批改」标签，详情页展示只读提交内容。',
+    canSubmit: false
+  },
+  queued: {
+    text: '批改排队中',
+    type: 'info',
+    definition: '提交已进入批改队列，尚未开始批改。',
+    trigger: '通用提交流程将正式提交入队；课程设计当前走人工批改，不主动产生该状态。',
+    flow: '教师领取后进入「批改中」。',
+    action: '等待教师领取；不能自行修改。',
+    display: '显示蓝色「批改排队中」标签，详情页展示只读提交内容。',
+    canSubmit: false
+  },
+  grading: {
+    text: '批改中',
+    type: 'info',
+    definition: '教师正在批改该版本。',
+    trigger: '教师开始批改并提交中间状态。',
+    flow: '批改完成进入「已批改」；教师退回进入「已退回」。',
+    action: '等待批改结果；不能自行修改。',
+    display: '显示蓝色「批改中」标签，详情页展示只读提交内容。',
+    canSubmit: false
+  },
+  manual: {
+    text: '待人工复核',
+    type: 'info',
+    definition: '自动批改置信度不足或降级，等待人工复核。',
+    trigger: '通用作业自动批改降级；课程设计不触发自动批改，仅兼容历史数据。',
+    flow: '人工复核完成进入「已批改」；退回进入「已退回」。',
+    action: '等待教师复核；不能自行修改。',
+    display: '显示蓝色「待人工复核」标签，详情页展示只读提交内容。',
+    canSubmit: false
+  },
+  finished: {
+    text: '已批改',
+    type: 'success',
+    definition: '教师已完成批改，成绩与评语有效。',
+    trigger: '教师提交批改结果并写回 submission.status=finished。',
+    flow: '终态；课程设计未开启申诉，不再流转。',
+    action: '查看成绩与评语；不能自行修改或重复提交。',
+    display: '显示绿色「已批改」标签，详情页展示分数和教师评语。',
+    canSubmit: false
+  },
+  returned: {
+    text: '已退回',
+    type: 'danger',
+    definition: '教师退回当前版本，要求学生修改后重交。',
+    trigger: '教师在批改中选择退回并填写退回原因。',
+    flow: '学生重新提交后生成新版本，状态回到「已提交，待批改」。',
+    action: '按退回原因修改后重新提交；可沿用原说明和附件。',
+    display: '显示红色「已退回」标签，详情页展示退回原因和可编辑表单。',
+    canSubmit: true
+  },
+  appealing: {
+    text: '申诉中',
+    type: 'warning',
+    definition: '学生对已批改成绩发起申诉，等待教师复核。',
+    trigger: '开启申诉的作业可发起；课程设计 allow_appeal=0，仅兼容历史数据。',
+    flow: '教师复核后写回最终成绩；课程设计当前不提供申诉入口。',
+    action: '等待教师复核；不能自行修改。',
+    display: '显示黄色「申诉中」标签，详情页展示只读提交内容。',
+    canSubmit: false
+  }
+}
+const STATUS_GUIDE_ORDER = [
+  'not_submitted', 'draft', 'submitted', 'queued', 'grading', 'manual', 'finished', 'returned', 'appealing'
+]
+const statusGuide = STATUS_GUIDE_ORDER.map((code) => ({ code, ...STATUS[code] }))
+function statusCode(row) {
+  const raw = row?.myStatus ?? row?.mySubmission?.status ?? 'not_submitted'
+  return String(raw || 'not_submitted').trim().toLowerCase()
 }
 function statusOf(row) {
-  const s = String(row?.myStatus || row?.mySubmission?.status || 'none').toLowerCase()
-  return STATUS[s] || { text: s || '未提交', type: 'info' }
+  const code = statusCode(row)
+  const meta = STATUS[code]
+  if (meta) return { ...meta, code, tip: `${meta.definition} ${meta.flow}` }
+  return {
+    code,
+    text: '状态待确认',
+    type: 'info',
+    definition: '接口返回了未识别的课程设计状态值。',
+    trigger: `当前状态值：${code || '空'}。`,
+    flow: '先刷新页面；若仍出现，请提单核查接口数据。',
+    action: '暂不开放提交，避免产生重复版本。',
+    display: '列表卡片与详情顶部显示灰色「状态待确认」标签。',
+    canSubmit: false,
+    tip: '状态值未识别，请刷新后重试。'
+  }
+}
+function canSubmitRow(row) {
+  return statusOf(row).canSubmit === true
 }
 function parseTime(t) {
   if (!t) return null
@@ -71,10 +184,25 @@ const overdue = computed(() => {
   const d = parseTime(detail.value?.deadline)
   return !!d && Date.now() > d.getTime()
 })
-const mySubmission = computed(() => detail.value?.mySubmission || null)
-const subStatus = computed(() => String(mySubmission.value?.status || detail.value?.myStatus || 'none').toLowerCase())
+/** 后端把最新提交摘要平铺在 VO 顶层；旧接口仍可能返回 mySubmission，优先取旧字段。 */
+const mySubmission = computed(() => {
+  const d = detail.value
+  if (!d?.submissionId) return d?.mySubmission || null
+  return d.mySubmission || {
+    submissionId: d.submissionId,
+    versionNo: d.versionNo,
+    status: d.myStatus,
+    score: d.score,
+    teacherComment: d.teacherComment,
+    returnReason: d.returnReason,
+    isLate: d.isLate,
+    submitTime: d.submitTime
+  }
+})
+const subStatus = computed(() => statusCode(detail.value))
+const currentStatus = computed(() => (detail.value ? statusOf(detail.value) : null))
 const canSubmit = computed(() =>
-  ['none', 'draft', 'returned'].includes(subStatus.value)
+  statusOf(detail.value).canSubmit === true
   && !(overdue.value && !detail.value?.allowLate))
 
 /* ---------- 详情里的 JSON 字段：教师端把要求/交付物/细则/模板都放在 paper JSON 里 ---------- */
@@ -207,7 +335,6 @@ async function loadList() {
   try {
     const d = await listCourseDesigns({
       courseId: query.value.courseId || undefined,
-      status: query.value.status || undefined,
       page: pageNum.value,
       pageSize: pageSize.value
     })
@@ -243,7 +370,7 @@ async function loadCourses() {
     courses.value = []
   }
 }
-watch(() => [query.value.courseId, query.value.status], () => {
+watch(() => query.value.courseId, () => {
   pageNum.value = 1
   loadList()
 })
@@ -276,12 +403,30 @@ onMounted(() => {
           <el-select v-model="query.courseId" placeholder="全部课程" clearable style="width: 220px">
             <el-option v-for="c in courses" :key="c.courseId" :label="c.courseName || c.name" :value="c.courseId" />
           </el-select>
-          <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 180px">
-            <el-option label="未提交" value="none" />
-            <el-option label="待批改" value="pending" />
-            <el-option label="已退回" value="returned" />
-            <el-option label="已批改" value="finished" />
-          </el-select>
+          <el-popover placement="bottom-end" :width="560" trigger="click">
+            <template #reference>
+              <el-button size="small">状态说明</el-button>
+            </template>
+            <div class="status-guide">
+              <div class="sg-title">课程设计状态说明</div>
+              <table class="sg-table">
+                <thead>
+                  <tr>
+                    <th>状态</th>
+                    <th>定义 / 触发条件</th>
+                    <th>流转 / 用户可见展示</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="s in statusGuide" :key="s.code">
+                    <td><el-tag :type="s.type" size="small" effect="light">{{ s.text }}</el-tag></td>
+                    <td>{{ s.definition }}<br />触发：{{ s.trigger }}</td>
+                    <td>{{ s.flow }}<br />展示：{{ s.display }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </el-popover>
           <span class="muted small">共 {{ total }} 项</span>
         </div>
 
@@ -293,7 +438,9 @@ onMounted(() => {
                 <div class="cd-title">{{ row.title }}</div>
                 <div class="muted small mt8">{{ row.courseName || '课程' }}</div>
               </div>
-              <el-tag :type="statusOf(row).type" size="small">{{ statusOf(row).text }}</el-tag>
+              <el-tooltip :content="statusOf(row).tip" placement="top" effect="light" :show-after="200">
+                <el-tag :type="statusOf(row).type" size="small">{{ statusOf(row).text }}</el-tag>
+              </el-tooltip>
             </div>
             <div class="cd-meta">
               <span><BaseIcon name="calendar-clock" :size="14" /> 截止 {{ fmtTime(row.deadline) }}</span>
@@ -303,7 +450,7 @@ onMounted(() => {
             <div class="cd-item-foot">
               <span class="muted small">{{ row.groupType === 'team' ? '小组（按个人提交）' : '个人完成' }}</span>
               <el-button type="primary" size="small" @click="openDesign(row)">
-                {{ ['none', 'draft', 'returned'].includes(String(row.myStatus || 'none')) ? '去提交' : '查看详情' }}
+                {{ canSubmitRow(row) ? '去提交' : '查看详情' }}
               </el-button>
             </div>
           </el-card>
@@ -342,7 +489,18 @@ onMounted(() => {
                 <el-tag v-if="detail.expired" type="info" size="small" class="ml8">已截止</el-tag>
               </div>
             </div>
-            <el-tag :type="statusOf(detail).type" effect="dark">{{ statusOf(detail).text }}</el-tag>
+            <el-tooltip :content="statusOf(detail).tip" placement="top" effect="light" :show-after="200">
+              <el-tag :type="statusOf(detail).type" effect="dark">{{ statusOf(detail).text }}</el-tag>
+            </el-tooltip>
+          </div>
+
+          <div v-if="currentStatus" class="status-help mt16">
+            <div class="sh-line"><b>当前状态</b><span>{{ currentStatus.text }}</span></div>
+            <div class="sh-line"><b>含义</b><span>{{ currentStatus.definition }}</span></div>
+            <div class="sh-line"><b>触发条件</b><span>{{ currentStatus.trigger }}</span></div>
+            <div class="sh-line"><b>流转规则</b><span>{{ currentStatus.flow }}</span></div>
+            <div class="sh-line"><b>用户可见展示</b><span>{{ currentStatus.display }}</span></div>
+            <div class="sh-line"><b>当前可操作</b><span>{{ currentStatus.action }}</span></div>
           </div>
 
           <el-alert
@@ -501,6 +659,14 @@ onMounted(() => {
 .upload-bar { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .submit-bar { display: flex; justify-content: flex-end; margin-top: 20px; }
 .pre-line { white-space: pre-wrap; line-height: 1.7; }
+.status-guide { max-height: 60vh; overflow: auto; }
+.sg-title { font-weight: 600; margin-bottom: 8px; }
+.sg-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.6; }
+.sg-table th, .sg-table td { border: 1px solid #e8eef4; padding: 6px 8px; text-align: left; vertical-align: top; }
+.sg-table th { background: #f8fafc; color: #475569; }
+.status-help { padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: 13px; line-height: 1.7; }
+.sh-line { display: flex; gap: 10px; }
+.sh-line b { flex: 0 0 88px; color: #475569; }
 .ml8 { margin-left: 8px; }
 .mt8 { margin-top: 8px; }
 .mt16 { margin-top: 16px; }
