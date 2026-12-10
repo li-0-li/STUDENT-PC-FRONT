@@ -143,8 +143,8 @@ function stopLivePolling() {
 }
 
 /* ---------------- 添加课程弹窗（真实接口） ----------------
- * 课程码加入：输入系统生成的课程码（6 位加课码 / 8 位课程编号或开课加课码）→ 查询 → 课程卡 → 加入
- * 搜索课程：课程名 / 课程码模糊搜索（GET /api/v1/stu/courses/search，最多 10 条）→ 加入
+ * 加课码加入：输入系统生成的 6 位加课码 → 查询 → 课程卡 → 加入
+ * 搜索课程：课程名 / 加课码模糊搜索（GET /api/v1/stu/courses/search，最多 10 条）→ 加入
  * 加入动作：POST /api/v1/courses/{courseId}/enroll {enrollType:'code', courseCode}（表 3-3）
  */
 const addVisible = ref(false)
@@ -153,23 +153,19 @@ const courseCode = ref('')
 const kw = ref('')
 const searching = ref(false)
 const joining = ref(false)
-/** 课程码精确命中的课程卡 */
+/** 加课码精确命中的课程卡 */
 const codeHit = ref(null)
 /** 搜索 tab 结果列表 */
 const searchList = ref([])
 
 /**
- * ★ 2026-12-09 修复 ZH-0028：课程码不再写死 6 位。
- * 系统并存三类编码，长度并不一致：
- *   · course.course_code          教师端 6 位加课码（如 BY3002），加课接口校验的就是这一列
- *   · course.course_no            管理端 8 位课程编号（KC + 6 位，如 KC000010）
- *   · course_offering.join_code   管理端 8 位开课加课码（JM + 6 位，如 JM000001）
- * 校验规则与后端 AdminCourseServiceImpl / AdminOfferingServiceImpl 的
- * ^[A-Z0-9][A-Z0-9-]{1,19}$ 对齐：2~20 位大写字母、数字或连字符。
+ * ★ 2026-12-10 修复 ZH-0041：加课码统一为固定 6 位。
+ * 只有 course.course_code / course_offering.join_code 是加课码；course.course_no 是课程编号，
+ * 不得用于选课。校验规则与后端 AdminOfferingServiceImpl / CourseServiceImpl 的 ^[A-Z0-9]{6}$ 对齐。
  */
-const CODE_RE = /^[A-Z0-9][A-Z0-9-]{1,19}$/
+const CODE_RE = /^[A-Z0-9]{6}$/
 const CODE_HINT =
-  '课程码由系统生成，不区分大小写：教师发放的 6 位加课码（如 BY3002），或管理端的 8 位课程编号 / 加课码（如 KC000010、JM000001）；也可用摄像头扫教师出示的二维码。'
+  '加课码由系统生成，为 6 位大写字母或数字（如 BY3002R），不区分大小写；课程编号不能用于加课。也可用摄像头扫教师出示的二维码。'
 
 function openAdd() {
   addTab.value = 'code'
@@ -180,12 +176,12 @@ function openAdd() {
   addVisible.value = true
 }
 
-/** 课程码查询（精确命中课程码的排最前，取它） */
+/** 加课码查询（精确命中加课码的排最前，取它） */
 async function lookupCode() {
   const v = courseCode.value.trim().toUpperCase()
   courseCode.value = v
   if (!CODE_RE.test(v)) {
-    ElMessage.warning(`课程码格式不正确：应为 2–20 位字母/数字（如 BY3002、KC000010），当前输入 ${v.length} 位`)
+    ElMessage.warning(`加课码格式不正确：应为 6 位字母/数字（如 BY3002R），当前输入 ${v.length} 位`)
     return
   }
   searching.value = true
@@ -194,9 +190,9 @@ async function lookupCode() {
     const list = await searchCourses(v)
     const arr = Array.isArray(list) ? list : list?.list || []
     const eq = (x) => String(x || '').toUpperCase() === v
-    // 精确命中任一编码即可：6 位加课码 / 8 位课程编号 / 8 位开课加课码
-    codeHit.value = arr.find((c) => eq(c.courseCode) || eq(c.courseNo) || eq(c.joinCode)) || null
-    if (!codeHit.value) ElMessage.warning('未找到该课程码对应的课程，请核对后重试')
+    // 只精确命中 6 位加课码：course.course_code / course_offering.join_code
+    codeHit.value = arr.find((c) => eq(c.courseCode) || eq(c.joinCode)) || null
+    if (!codeHit.value) ElMessage.warning('未找到该加课码对应的课程，请核对后重试')
   } catch {
     // 拦截器统一提示
   } finally {
@@ -205,8 +201,8 @@ async function lookupCode() {
 }
 
 /* ---------------- 扫码加入课程（★ 2026-10-30 新增） ----------------
- * 清单要求「课程代码 / 二维码加入课程」，此前只有手输课程码。
- * 扫码识别到课程码后回填输入框并自动走一遍精确查询，与手输流程完全一致。
+ * 清单要求「课程代码 / 二维码加入课程」，此前只有手输加课码。
+ * 扫码识别到加课码后回填输入框并自动走一遍精确查询，与手输流程完全一致。
  */
 const scanVisible = ref(false)
 
@@ -215,14 +211,14 @@ function onCodeDetected(code) {
   if (!v) return
   addTab.value = 'code'
   courseCode.value = v
-  ElMessage.success(`已识别课程码：${v}`)
+  ElMessage.success(`已识别加课码：${v}`)
   lookupCode()
 }
 
-/** 关键词搜索（课程名 / 课程码） */
+/** 关键词搜索（课程名 / 加课码） */
 async function doSearch() {  const v = kw.value.trim()
   if (!v) {
-    ElMessage.warning('请输入课程名或课程码')
+    ElMessage.warning('请输入课程名或加课码')
     return
   }
   searching.value = true
@@ -237,13 +233,13 @@ async function doSearch() {  const v = kw.value.trim()
 }
 
 /**
- * 卡片上展示的码：优先展示学生刚输入并命中的那一个（可能是课程编号 / 开课加课码），
- * 否则回退到 course.course_code —— 后者才是加课接口真正校验的加课码。
+ * 卡片上展示的码：优先展示学生刚输入并命中的那一个 6 位加课码，
+ * 否则回退到 course.course_code —— 加课接口校验的就是这一列。
  */
 function codeOf(c) {
   const v = (courseCode.value || kw.value || '').trim().toUpperCase()
-  return [c?.joinCode, c?.courseNo, c?.courseCode].find((x) => x && String(x).toUpperCase() === v)
-    || c?.courseCode || c?.courseNo || ''
+  return [c?.joinCode, c?.courseCode].find((x) => x && String(x).toUpperCase() === v)
+    || c?.courseCode || ''
 }
 
 /** 加入课程（表 3-3：enrollType=code + courseCode，courseId 传课程实际 ID） */
@@ -255,7 +251,7 @@ async function doJoin(c) {
   }
   joining.value = true
   try {
-    // 即使学生是用 8 位课程编号搜到的，也要回传 course.course_code， enroll 才会校验通过
+    // 回传 course.course_code（6 位加课码），与后端校验口径一致
     await enrollCourse(c.courseId, { enrollType: 'code', courseCode: c.courseCode })
     ElMessage.success('已加入课程：' + c.courseName)
     addVisible.value = false
@@ -289,9 +285,9 @@ async function onCardCmd(cmd, c) {
     if (!c.courseCode) return
     try {
       await navigator.clipboard.writeText(c.courseCode)
-      ElMessage.success('课程码已复制：' + c.courseCode)
+      ElMessage.success('加课码已复制：' + c.courseCode)
     } catch {
-      ElMessage.info('课程码：' + c.courseCode)
+      ElMessage.info('加课码：' + c.courseCode)
     }
   } else if (cmd === 'homeworks') {
     goHomeworks(c)
@@ -410,7 +406,7 @@ onBeforeUnmount(() => {
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="live">进入课堂</el-dropdown-item>
-                  <el-dropdown-item command="copy" :disabled="!c.courseCode">复制课程码</el-dropdown-item>
+                  <el-dropdown-item command="copy" :disabled="!c.courseCode">复制加课码</el-dropdown-item>
                   <el-dropdown-item command="homeworks">该课作业</el-dropdown-item>
                   <el-dropdown-item command="detail">课程详情</el-dropdown-item>
                 </el-dropdown-menu>
@@ -437,23 +433,23 @@ onBeforeUnmount(() => {
       <el-empty v-if="!courses.length && !loading" description="还没有课程，点右上角「添加课程」" />
     </div>
 
-    <!-- 添加课程弹窗（课程码加入 / 搜索课程，均接真实接口） -->
+    <!-- 添加课程弹窗（加课码加入 / 搜索课程，均接真实接口） -->
     <el-dialog v-model="addVisible" title="添加课程" width="500px">
       <div class="center">
         <el-radio-group v-model="addTab">
-          <el-radio-button value="code">课程码加入</el-radio-button>
+          <el-radio-button value="code">加课码加入</el-radio-button>
           <el-radio-button value="search">搜索课程</el-radio-button>
         </el-radio-group>
       </div>
 
-      <!-- ① 课程码加入：查询 → 课程卡 → 加入 -->
+      <!-- ① 加课码加入：查询 → 课程卡 → 加入 -->
       <div v-if="addTab === 'code'" class="mt16">
-        <div class="field-label">课程码</div>
+        <div class="field-label">加课码</div>
         <div class="row" style="gap: 10px">
           <el-input
             v-model="courseCode"
-            placeholder="输入课程码，如 BY3002 / KC000010"
-            maxlength="20"
+            placeholder="输入 6 位加课码，如 BY3002R"
+            maxlength="6"
             style="text-transform: uppercase; letter-spacing: 1px"
             @keyup.enter="lookupCode"
           />
@@ -468,7 +464,7 @@ onBeforeUnmount(() => {
           <div style="flex: 1">
             <b>{{ codeHit.courseName }}</b>
             <div class="small muted" style="margin-top: 2px">
-              {{ codeHit.teacherName || '—' }} · {{ codeHit.studentCount || 0 }} 人在学 · 课程码 {{ codeOf(codeHit) || '—' }}
+              {{ codeHit.teacherName || '—' }} · {{ codeHit.studentCount || 0 }} 人在学 · 加课码 {{ codeOf(codeHit) || '—' }}
             </div>
           </div>
           <el-button
@@ -483,11 +479,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- ② 搜索课程：课程名/课程码模糊搜索 → 列表 → 加入 -->
+      <!-- ② 搜索课程：课程名/加课码模糊搜索 → 列表 → 加入 -->
       <div v-else class="mt16">
-        <div class="field-label">搜索课程（课程名 / 课程码）</div>
+        <div class="field-label">搜索课程（课程名 / 加课码）</div>
         <div class="row" style="gap: 10px">
-          <el-input v-model="kw" placeholder="如：数据结构 / BY3002 / KC000010" @keyup.enter="doSearch" />
+          <el-input v-model="kw" placeholder="如：数据结构 / BY3002R" @keyup.enter="doSearch" />
           <el-button type="primary" :loading="searching" @click="doSearch">搜索</el-button>
         </div>
         <div class="stack mt12" style="gap: 10px">
@@ -510,7 +506,7 @@ onBeforeUnmount(() => {
             </el-button>
           </div>
           <div v-if="!searchList.length" class="center muted small" style="padding: 16px 0">
-            输入课程名或课程码后点「搜索」
+            输入课程名或加课码后点「搜索」
           </div>
         </div>
       </div>
@@ -520,7 +516,7 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <!-- 扫码加入课程（摄像头 + jsQR 解码，识别到课程码后自动查询） -->
+    <!-- 扫码加入课程（摄像头 + jsQR 解码，识别到加课码后自动查询） -->
     <QrScanner v-model="scanVisible" @detected="onCodeDetected" />
   </div>
 </template>
