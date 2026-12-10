@@ -165,6 +165,11 @@ function openDetail(row) {
   router.push({ name: 'StuLabDetail', params: { taskId: row.taskId } })
 }
 
+/** 教师退回后直达详情并自动打开提交弹窗；重交不受截止时间限制 */
+function openResubmit(row) {
+  router.push({ name: 'StuLabDetail', params: { taskId: row.taskId }, query: { action: 'submit' } })
+}
+
 /* ---------------- 提交实验报告（表 3-17） ---------------- */
 const reportVisible = ref(false)
 const reportRow = ref(null)
@@ -348,6 +353,7 @@ onBeforeUnmount(() => { if (clockTimer) window.clearInterval(clockTimer) })
               <el-link v-if="row.guide" type="primary" :underline="false" @click.stop="viewGuide(row)">查看指导书</el-link>
               <el-link v-if="!isOverdue(row) && labMeta(row).text === '待提交'" type="primary" :underline="false" @click.stop="upload(row)">上传报告</el-link>
               <el-link v-if="isOverdue(row) && !row.subId && canMakeUp(row)" type="primary" :underline="false" @click.stop="upload(row, true)">去补交</el-link>
+              <el-link v-if="String(row.subStatus).toLowerCase() === 'revision'" type="primary" :underline="false" @click.stop="openResubmit(row)">重新提交</el-link>
             </span>
           </template>
         </el-table-column>

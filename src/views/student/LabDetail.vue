@@ -79,6 +79,15 @@ const statusType = computed(() => ({
   已批阅: 'success', 待批阅: 'info', 已退回: 'danger', 已截止: 'info', 待提交: 'warning'
 })[statusText.value])
 const hasReport = computed(() => !!(detail.value?.subId || task.value?.subId))
+/** 最近一次提交状态：库里存在 SUBMITTED / GRADED 大写口径，统一小写比较 */
+const submissionStatus = computed(() => String(detail.value?.status || task.value?.subStatus || '').trim().toLowerCase())
+/** 教师退回：允许重新提交，且不受截止时间限制（后端 submit 接口同口径放行） */
+const returned = computed(() => submissionStatus.value === 'revision')
+const canSubmit = computed(() => {
+  if (returned.value) return true
+  if (submissionStatus.value === 'submitted' || submissionStatus.value === 'graded') return false
+  return !overdue.value || !!task.value?.allowLate
+})
 
 async function load() {
   loading.value = true
@@ -264,7 +273,16 @@ const attLoading = ref(false)
 const submitting = ref(false)
 
 function openSubmit() {
-  if (overdue.value && !task.value?.allowLate) {
+  if (submissionStatus.value === 'submitted') {
+    ElMessage.info('报告已提交，等待教师批阅')
+    return
+  }
+  if (submissionStatus.value === 'graded') {
+    ElMessage.info('报告已通过审阅，无需重新提交')
+    return
+  }
+  // 教师退回后的重交不受截止时间限制
+  if (!returned.value && overdue.value && !task.value?.allowLate) {
     ElMessage.warning('已过截止时间且教师未开启逾期提交，无法提交报告')
     return
   }
@@ -295,16 +313,17 @@ async function doSubmit() {
     ElMessage.warning('请填写实验报告内容或上传附件')
     return
   }
+  const wasReturned = returned.value
   submitting.value = true
   try {
     const body = { formData: { conclusion: text || '见附件' } }
     if (attUrl.value || url) body.attachment = attUrl.value || url
     await submitLabReport(taskId.value, body)
-    ElMessage.success('实验报告已提交，等待教师批阅')
+    ElMessage.success(wasReturned ? '实验报告已重新提交，等待教师批阅' : '实验报告已提交，等待教师批阅')
     submitVisible.value = false
     await load()
   } catch {
-    // 4xx/5xx（含逾期策略拒绝）由拦截器提示
+    // 4xx/5xx（含逾期策略拒绝、重复提交）由拦截器提示
   } finally {
     submitting.value = false
   }
@@ -331,7 +350,7 @@ function applyDraft(text) {
 /** 从列表「去提交 / 去补交」进来时自动打开提交弹窗，减少一次点击 */
 async function init() {
   await load()
-  if (['submit', 'makeup'].includes(String(route.query.action || '')) && !task.value?.subId) openSubmit()
+  if (['submit', 'makeup'].includes(String(route.query.action || '')) && canSubmit.value) openSubmit()
 }
 onMounted(init)
 </script>
@@ -396,10 +415,10 @@ onMounted(init)
           <el-button v-if="task.guide" size="small" @click="viewGuide">
             <BaseIcon name="book-open" :size="14" />查看指导书
           </el-button>
-          <el-button v-if="!hasReport && (!overdue || task.allowLate)" type="primary" size="small" @click="openSubmit">
+          <el-button v-if="!hasReport && canSubmit" type="primary" size="small" @click="openSubmit">
             <BaseIcon name="upload" :size="14" />{{ overdue ? '去补交' : '上传报告' }}
           </el-button>
-          <el-button v-else-if="hasReport && (!overdue || task.allowLate)" size="small" @click="openSubmit">
+          <el-button v-else-if="returned" size="small" title="教师已退回，重新提交不受截止时间限制" @click="openSubmit">
             <BaseIcon name="refresh-cw" :size="14" />重新提交
           </el-button>
           <el-button v-if="hasReport" size="small" :loading="downloading" @click="downloadWord">
