@@ -28,6 +28,7 @@ import {
 } from '@/api/student/lab'
 import { pickAndUpload } from '@/utils/upload'
 import { downloadFile, previewFile } from '@/utils/filePreview'
+import { parseRubric } from '@/utils/rubric'
 import StepWizard from './lab/ops/StepWizard.vue'
 
 const route = useRoute()
@@ -79,6 +80,9 @@ const statusType = computed(() => ({
   已批阅: 'success', 待批阅: 'info', 已退回: 'danger', 已截止: 'info', 待提交: 'warning'
 })[statusText.value])
 const hasReport = computed(() => !!(detail.value?.subId || task.value?.subId))
+/** 评分标准：兼容旧 map、小程序 item/maxScore、规范 name/weight */
+const rubricItems = computed(() => parseRubric(task.value?.scoreRubric).items)
+const rubricTotal = computed(() => rubricItems.value.reduce((a, r) => a + Number(r.weight || 0), 0))
 /** 最近一次提交状态：库里存在 SUBMITTED / GRADED 大写口径，统一小写比较 */
 const submissionStatus = computed(() => String(detail.value?.status || task.value?.subStatus || '').trim().toLowerCase())
 /** 教师退回：允许重新提交，且不受截止时间限制（后端 submit 接口同口径放行） */
@@ -403,7 +407,15 @@ onMounted(init)
             <pre class="json-box">{{ prettyJson(task.materials) }}</pre>
           </el-descriptions-item>
           <el-descriptions-item label="评分标准" :span="3">
-            <pre class="json-box">{{ prettyJson(task.scoreRubric) }}</pre>
+            <div v-if="rubricItems.length" class="rubric-list">
+              <div v-for="(r, i) in rubricItems" :key="i" class="rubric-row">
+                <span class="rubric-name">{{ r.name || `评分项 ${i + 1}` }}</span>
+                <span class="rubric-weight">{{ r.weight }} 分</span>
+                <span v-for="(k, j) in r.keywords" :key="j" class="rubric-key">{{ k }}</span>
+              </div>
+              <div class="small muted" style="margin-top: 4px">合计 {{ rubricTotal }} 分</div>
+            </div>
+            <span v-else class="muted">教师未配置评分标准</span>
           </el-descriptions-item>
           <el-descriptions-item label="报告模板" :span="3">
             <pre class="json-box">{{ prettyJson(task.reportTemplate) }}</pre>
@@ -527,6 +539,14 @@ onMounted(init)
 .json-box {
   margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   font-size: 12px; line-height: 1.6; color: var(--ink-700, #4b5563);
+}
+.rubric-list { display: flex; flex-direction: column; gap: 6px; }
+.rubric-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.rubric-name { font-weight: 600; color: var(--ink-800, #374151); }
+.rubric-weight { color: var(--brand-600, #0d9488); }
+.rubric-key {
+  font-size: 11.5px; padding: 1px 6px; border-radius: 4px;
+  background: var(--brand-50, #f0fdfa); color: var(--brand-700, #0f766e);
 }
 .ops { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--border); }
 .report-body { border: 1px solid var(--line-200, #e5e7eb); border-radius: 8px; padding: 12px 14px; background: var(--surface-1, #fafafa); }
