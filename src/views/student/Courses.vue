@@ -12,7 +12,7 @@ import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/base/PageHeader.vue'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import QrScanner from '@/components/business/QrScanner.vue'
-import { myCourses, searchCourses, enrollCourse, recentAnnouncements } from '@/api/student/course'
+import { myCourses, myCourseTerms, searchCourses, enrollCourse, recentAnnouncements } from '@/api/student/course'
 import { liveByCourse } from '@/api/student/live'
 
 const route = useRoute()
@@ -21,6 +21,11 @@ const router = useRouter()
 const courses = ref([])
 const offline = ref(false)
 const loading = ref(false)
+
+/** 学期筛选：学期选项来自服务器数据库；null = 全部学期（默认，保持原有“看到所有已选课”的行为） */
+const terms = ref([])
+const selectedTermId = ref(null)
+const termLoading = ref(false)
 
 /** 课程图标：按课程名判定（与原型 sigma / languages / code-2 一致） */
 function iconOf(name = '') {
@@ -42,12 +47,13 @@ async function load() {
   loading.value = true
   try {
     const kw = route.query.keyword ? String(route.query.keyword) : ''
-    const list = await myCourses(kw)
+    const list = await myCourses(kw, selectedTermId.value)
     const arr = Array.isArray(list) ? list : list?.list || []
     courses.value = arr.map((c) => ({
       courseId: c.courseId,
       courseName: c.courseName,
       courseCode: c.courseCode || '',
+      semester: c.semester || '',
       teacherName: c.teacherName || '—',
       studentCount: c.studentCount ?? 0,
       enrollTime: c.enrollTime,
@@ -66,6 +72,44 @@ async function load() {
     loading.value = false
   }
 }
+
+/** 学期选项与课程列表解耦：学期接口失败不影响课程展示；所选学期若已无课程则回退到全部学期 */
+async function loadTerms() {
+  termLoading.value = true
+  try {
+    const list = await myCourseTerms()
+    terms.value = Array.isArray(list) ? list : list?.list || []
+    if (selectedTermId.value != null && !terms.value.some((t) => t.termId === selectedTermId.value)) {
+      selectedTermId.value = null
+    }
+  } catch {
+    terms.value = []
+  } finally {
+    termLoading.value = false
+  }
+}
+
+/** 顶部「刷新」/退课事件：同时同步学期选项与当前筛选结果 */
+async function refreshAll() {
+  await loadTerms()
+  await load()
+}
+
+const termOptions = computed(() =>
+  terms.value.map((t) => ({
+    value: t.termId,
+    label: `${t.termName || t.termCode || '未命名学期'}${t.isCurrent === 1 ? '（当前）' : ''} · ${t.courseCount ?? 0} 门`
+  }))
+)
+
+const selectedTerm = computed(() => terms.value.find((t) => t.termId === selectedTermId.value))
+
+/** 空态区分：有筛选/搜索条件时给出可操作提示，避免只说“没有课程” */
+const emptyDescription = computed(() => {
+  if (route.query.keyword) return '没有匹配的课程，试试清除搜索或切换学期'
+  if (selectedTerm.value) return `${selectedTerm.value.termName || selectedTerm.value.termCode} 暂无课程，可切换学期或点「添加课程」`
+  return '还没有课程，点右上角「添加课程」'
+})
 
 /* ---------------- ★ 2026-11-12 课程卡「上课中」真实状态 ----------------
  * 背景：原先卡片右上角的「进行中」直接取 course_enrollment 的选课状态（active/enrolled），
@@ -317,11 +361,11 @@ async function loadAnnouncements() {
 
 /** ★ 2026-12-09 ZH-0029：详情页退课成功后回到本页，列表必须实时移除已退课程 */
 function onEnrollmentChanged() {
-  load()
+  refreshAll()
 }
 
 onMounted(() => {
-  load()
+  refreshAll()
   loadAnnouncements()
   startLivePolling()
   window.addEventListener('stu:course-enrollment-changed', onEnrollmentChanged)
@@ -352,15 +396,30 @@ onBeforeUnmount(() => {
     />
 
     <div class="toolbar">
-      <span class="small muted">
-        共 <b>{{ courses.length }}</b> 门课程 · 上课中 <b>{{ liveCount }}</b> 门
-        <template v-if="route.query.keyword">
-          · 搜索「{{ route.query.keyword }}」
-          <el-link type="primary" style="margin-left: 4px" @click="clearKeyword">清除</el-link>
-        </template>
-      </span>
-      <el-button size="small" @click="load"><BaseIcon name="refresh-cw" :size="14" />刷新</el-button>
+      <div class="toolbar-left">
+        <el-select
+          v-model="selectedTermId"
+          class="term-select"
+          clearable
+          placeholder="全部学期"
+          :loading="termLoading"
+          @change="load"
+        >
+          <el-option v-for="t in termOptions" :key="t.value" :label="t.label" :value="t.value" />
+        </el-select>
+        <span class="small muted">
+          共 <b>{{ courses.length }}</b> 门课程 · 上课中 <b>{{ liveCount }}</b> 门
+          <template v-if="route.query.keyword">
+            · 搜索「{{ route.query.keyword }}」
+            <el-link type="primary" style="margin-left: 4px" @click="clearKeyword">清除</el-link>
+          </template>
+        </span>
+      </div>
+      <div class="toolbar-actions">
+        <el-button size="small" @click="refreshAll"><BaseIcon name="refresh-cw" :size="14" />刷新</el-button>
+      </div>
     </div>
+    <div class="small muted term-hint">学期数据由服务器数据库同步；默认展示全部学期，可切换查看对应课程。</div>
 
     <!-- ★ 2026-10-27 最新课程公告 -->
     <el-card v-if="recentAnns.length" shadow="never" class="mb16">
@@ -420,6 +479,7 @@ onBeforeUnmount(() => {
             {{ c.teacherName }} · {{ c.studentCount }} 人在学
             <span v-if="c.courseCode"> · {{ c.courseCode }}</span>
           </div>
+          <div class="small muted mt4">学期：{{ c.semester || '—' }}</div>
           <div class="small muted mt4">选课时间：{{ fmtDate(c.enrollTime) }}</div>
         </div>
         <div class="btn-row">
@@ -430,7 +490,7 @@ onBeforeUnmount(() => {
           <el-button class="flex1" @click.stop="goHomeworks(c)">作业</el-button>
         </div>
       </el-card>
-      <el-empty v-if="!courses.length && !loading" description="还没有课程，点右上角「添加课程」" />
+      <el-empty v-if="!courses.length && !loading" :description="emptyDescription" />
     </div>
 
     <!-- 添加课程弹窗（加课码加入 / 搜索课程，均接真实接口） -->
@@ -639,6 +699,27 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.term-select {
+  width: 240px;
+  max-width: 100%;
+}
+.term-hint {
   margin-bottom: 12px;
 }
 .more {
@@ -654,5 +735,22 @@ onBeforeUnmount(() => {
 .more:hover {
   background: var(--bg-soft);
   color: var(--ink-900);
+}
+
+/* 移动端：学期选择器与刷新按钮各占一行，避免被统计文案挤压 */
+@media (max-width: 768px) {
+  .toolbar-left,
+  .toolbar-actions {
+    width: 100%;
+  }
+  .term-select {
+    width: 100%;
+  }
+  .toolbar-actions {
+    justify-content: flex-end;
+  }
+  .term-hint {
+    line-height: 1.5;
+  }
 }
 </style>

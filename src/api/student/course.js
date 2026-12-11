@@ -16,12 +16,25 @@ import request from '../request'
 
 /**
  * ★ 2026-10-15 新 UI 课程卡片数据源（stu-pc 模块自有接口）
- * GET /api/v1/stu/courses?keyword= —— 本人已选课程（course_enrollment × course）
+ * GET /api/v1/stu/courses?keyword=&termId= —— 本人已选课程（course_enrollment × course）
+ * termId 为空表示全部学期；非空时由后端按 course.term_id / semester 过滤。
  * 返回（Result 信封解包后）：
- *   [{ courseId, courseName, courseCode, teacherName, studentCount, enrollTime, status }]
+ *   [{ courseId, courseName, courseCode, semester, teacherName, studentCount, enrollTime, status }]
  */
-export function myCourses(keyword) {
-  return request.get('/api/v1/stu/courses', { params: keyword ? { keyword } : {} })
+export function myCourses(keyword, termId) {
+  const params = {}
+  if (keyword) params.keyword = keyword
+  if (termId !== null && termId !== undefined && termId !== '') params.termId = termId
+  return request.get('/api/v1/stu/courses', { params })
+}
+
+/**
+ * 课程页学期选项（stu-pc 自有接口）
+ * GET /api/v1/stu/courses/terms —— 从 term × course × course_enrollment 反查本人有课的学期，
+ * 返回 [{ termId, termCode, termName, isCurrent, courseCount }]。
+ */
+export function myCourseTerms() {
+  return request.get('/api/v1/stu/courses/terms')
 }
 
 /**
