@@ -33,6 +33,15 @@ const router = useRouter()
 /** 课堂 ID 由「实时课堂」页跳转时带过来（?sessionId=9001） */
 const sessionId = computed(() => route.query.sessionId || '')
 
+/** 返回上一页；没有可回退历史时回退到实时课堂，避免直接打开链接后无路可走 */
+function goBack() {
+  if (window.history.length > 1) {
+    router.back()
+    return
+  }
+  router.push(sessionId.value ? { path: '/student/live', query: { sessionId: sessionId.value } } : '/student/live')
+}
+
 const loading = ref(false)
 const info = ref({ course: '—', teacher: '—', room: '—' })
 
@@ -138,6 +147,7 @@ async function load() {
 
 /* ---------------- ★ 2026-10-23 我的签到记录（stu-pc /stu/signin-records） ---------------- */
 const records = ref([])
+const activeRecords = ref([])
 const recLoading = ref(false)
 
 async function loadRecords() {
@@ -152,13 +162,45 @@ async function loadRecords() {
   }
 }
 function statusLabel(v) {
-  return { normal: '已签到', signed: '已签到', late: '迟到', leave: '请假', absent: '缺勤' }[v] || v || '未知'
+  return {
+    normal: '已签到',
+    signed: '已签到',
+    late: '迟到',
+    leave: '请假',
+    absent: '缺勤',
+    unsigned: '未签到'
+  }[v] || v || '未知'
 }
 function statusTag(v) {
-  return { normal: 'success', signed: 'success', late: 'warning', leave: 'info', absent: 'danger' }[v] || 'info'
+  return {
+    normal: 'success',
+    signed: 'success',
+    late: 'warning',
+    leave: 'info',
+    absent: 'danger',
+    unsigned: 'info'
+  }[v] || 'info'
 }
 function fmtTime(t) {
   return String(t || '').replace('T', ' ').slice(0, 16)
+}
+function signTypeLabel(v) {
+  return { qr: '扫码签到', numeric: '数字口令', manual: '手动点名', location: '定位签到', photo: '拍照签到' }[v] || v || ''
+}
+/** 上课时间：起止时间按 schedule.duration_min 计算，如 2026-11-12 09:36-10:16 */
+function fmtClassTime(t, durationMin) {
+  if (!t) return ''
+  const s = String(t).trim()
+  const d = /Z$|[+-]\d{2}:?\d{2}$/.test(s)
+    ? new Date(s)
+    : new Date(s.replace('T', ' ').replace(/-/g, '/'))
+  if (Number.isNaN(d.getTime())) return s.replace('T', ' ').slice(0, 16)
+  const p = (n) => String(n).padStart(2, '0')
+  const base = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+  const mins = Number(durationMin)
+  if (!Number.isFinite(mins) || mins <= 0) return base
+  const end = new Date(d.getTime() + mins * 60000)
+  return `${base}-${p(end.getHours())}:${p(end.getMinutes())}`
 }
 onMounted(loadRecords)
 
@@ -283,8 +325,9 @@ function checkNum() {
 
 <template>
   <div>
-    <!-- 未选择课堂 → 空态（本页已不再内置任何演示数据） -->
-    <EmptyState v-if="!sessionId" desc="未选择课堂 —— 请从「实时课堂」页点右上角「课堂签到」进入">
+    <!-- 未选择课堂 → 空态（本页已不再内置任何演示数据；压缩留白，让下方历史记录尽量露出来） -->
+    <EmptyState v-if="!sessionId" class="empty-tight" desc="未选择课堂 —— 请从「实时课堂」页点右上角「课堂签到」进入">
+      <el-button @click="goBack"><BaseIcon name="arrow-left" :size="14" />返回上一页</el-button>
       <el-button type="primary" @click="router.push('/student/live')">前往实时课堂</el-button>
     </EmptyState>
 
@@ -292,6 +335,9 @@ function checkNum() {
       <!-- 页头 -->
       <div class="between mb16">
         <div>
+          <el-button text class="back-link" @click="goBack">
+            <BaseIcon name="arrow-left" :size="14" />返回上一页
+          </el-button>
           <h1 class="h1">课堂签到</h1>
           <div class="small muted mt6">{{ info.course }} · {{ info.teacher }} · {{ info.room }}</div>
         </div>
@@ -378,27 +424,6 @@ function checkNum() {
         </div>
       </div>
 
-      <!-- ★ 2026-10-23 我的签到记录 -->
-      <el-card shadow="never" class="mt16">
-        <div class="between">
-          <div class="card-title no-margin">我的签到记录</div>
-          <el-button size="small" text :loading="recLoading" @click="loadRecords">刷新</el-button>
-        </div>
-        <div v-loading="recLoading" class="mt12">
-          <div v-if="records.length" class="stack" style="gap: 8px">
-            <div v-for="(r, i) in records" :key="i" class="rec-row">
-              <div class="row" style="gap: 8px; align-items: center">
-                <b class="small">{{ r.courseName || '课程' }}</b>
-                <el-tag size="small" :type="statusTag(r.status)" effect="light">{{ statusLabel(r.status) }}</el-tag>
-                <el-tag v-if="r.isMakeup" size="small" type="warning" effect="plain">补签</el-tag>
-              </div>
-              <span class="small muted">{{ fmtTime(r.signTime) }}</span>
-            </div>
-          </div>
-          <EmptyState v-else-if="!recLoading" desc="还没有签到记录" />
-        </div>
-      </el-card>
-
       <!-- 扫码签到：摄像头识别教师投屏的二维码（内容即 qr_token） -->
       <QrScanner
         v-model="scanVisible"
@@ -435,6 +460,63 @@ function checkNum() {
         </template>
       </el-dialog>
     </template>
+
+    <!-- ★ 2026-10-23 我的签到记录
+         ★ 2026-12-11：移到 v-else 之外——未从课堂进入（无 sessionId）时学生也常驻这里看历史，
+            否则从侧栏直接点「课堂签到」只能看到空态，历史记录等于看不到。 -->
+    <el-card shadow="never" class="mt16">
+      <div class="between">
+        <div class="card-title no-margin">我的签到记录</div>
+        <el-button size="small" text :loading="recLoading" @click="loadRecords">刷新</el-button>
+      </div>
+      <div v-loading="recLoading" class="mt12">
+        <el-collapse v-if="records.length" v-model="activeRecords" class="rec-collapse">
+          <el-collapse-item
+            v-for="(r, i) in records"
+            :key="r.recordId || r.sessionId || i"
+            :name="String(r.recordId || r.sessionId || i)"
+          >
+            <template #title>
+              <div class="rec-head">
+                <div class="rec-head-main">
+                  <b class="small">{{ r.courseName || '课程' }}</b>
+                  <el-tag size="small" :type="statusTag(r.status)" effect="light">{{ statusLabel(r.status) }}</el-tag>
+                  <el-tag v-if="r.isMakeup" size="small" type="warning" effect="plain">补签</el-tag>
+                </div>
+                <span class="small muted rec-brief">{{ fmtClassTime(r.classTime, r.durationMin) || fmtTime(r.signTime) }}</span>
+              </div>
+            </template>
+            <div class="rec-detail">
+              <div class="info-row">
+                <span class="k">学期</span>
+                <span class="v">{{ r.termName || r.termCode || '—' }}</span>
+              </div>
+              <div class="info-row">
+                <span class="k">授课教师</span>
+                <span class="v">{{ r.teacherName || '—' }}</span>
+              </div>
+              <div class="info-row">
+                <span class="k">课程名称</span>
+                <span class="v">{{ r.courseName || '—' }}</span>
+              </div>
+              <div class="info-row">
+                <span class="k">上课时间</span>
+                <span class="v">{{ fmtClassTime(r.classTime, r.durationMin) || '—' }}</span>
+              </div>
+              <div class="info-row">
+                <span class="k">签到时间</span>
+                <span class="v">{{ fmtTime(r.signTime) || '—' }}</span>
+              </div>
+              <div class="info-row">
+                <span class="k">签到方式</span>
+                <span class="v">{{ signTypeLabel(r.signType) || '—' }}</span>
+              </div>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
+        <EmptyState v-else-if="!recLoading" desc="还没有签到记录" />
+      </div>
+    </el-card>
   </div>
 </template>
 
@@ -443,6 +525,23 @@ function checkNum() {
   font-size: 20px;
   font-weight: 700;
   color: var(--ink-900);
+}
+.back-link {
+  padding: 0;
+  height: auto;
+  margin-bottom: 8px;
+  color: var(--ink-500);
+}
+.back-link:hover {
+  color: var(--brand-700);
+}
+/* 空态压缩：未从课堂进入时，历史签到记录仍在同页下方，空态占满一屏会把记录推到看不见的位置 */
+.empty-tight :deep(.el-empty) {
+  padding: 20px 0;
+}
+.empty-tight :deep(.el-empty__image) {
+  width: 88px;
+  height: 88px;
 }
 .mini {
   background: var(--bg-subtle);
@@ -591,13 +690,59 @@ function checkNum() {
     grid-template-columns: 1fr;
   }
 }
-/* ★ 2026-10-23 签到记录 */
-.rec-row {
+/* ★ 2026-12-11 签到记录：默认折叠，展开看完整详情 */
+.rec-collapse {
+  border-top: none;
+  border-bottom: none;
+}
+.rec-collapse :deep(.el-collapse-item) {
+  margin-bottom: 8px;
+}
+.rec-collapse :deep(.el-collapse-item__header) {
+  height: auto;
+  min-height: 42px;
+  padding: 8px 12px;
+  line-height: 1.4;
+  background: var(--bg-subtle);
+  border-bottom: none;
+  border-radius: 8px;
+}
+.rec-collapse :deep(.el-collapse-item__wrap) {
+  border-bottom: none;
+}
+.rec-collapse :deep(.el-collapse-item__content) {
+  padding: 4px 12px 10px;
+}
+.rec-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
-  background: var(--bg-subtle);
-  border-radius: 8px;
+  gap: 12px;
+  width: 100%;
+  padding-right: 10px;
+}
+.rec-head-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.rec-brief {
+  flex: none;
+  white-space: nowrap;
+}
+.rec-detail .info-row {
+  padding: 7px 0;
+}
+@media (max-width: 640px) {
+  .rec-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .rec-brief {
+    white-space: normal;
+  }
 }
 </style>

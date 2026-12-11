@@ -644,9 +644,7 @@ const { connected, statusText, onlineCount, send, close: closeSocket, needManual
         scheduleReload('interaction', () => loadInteraction(latestInteractionId))
         break
       case 'interact':
-        ElMessage.info(`老师发起${payload.interType === 'vote' ? '投票' : '互动'}：${payload.question || ''}`)
-        latestInteractionId = payload.interactId || latestInteractionId
-        scheduleReload('interaction', () => loadInteraction(latestInteractionId))
+        // 投票 / 抢答 / 提问三项课堂互动已下线；随堂测试走 quiz_start
         break
       case 'interact_result':
         if (payload.correctRate != null) {
@@ -695,9 +693,8 @@ const { connected, statusText, onlineCount, send, close: closeSocket, needManual
   }
 })
 
-watch(onlineCount, (n) => {
-  if (connected.value && n > 0) viewers.value = n
-})
+/** 在线人数与教师端同口径：取 /ws/session 的 member_change.onlineCount（学生连接注册表实时统计） */
+const onlineText = computed(() => (connected.value ? `${onlineCount.value} 人在线` : '在线人数 —'))
 
 /**
  * 课堂主通道（/ws/session）恢复后主动补一次舞台状态。
@@ -727,9 +724,8 @@ function onClassEnded() {
   itxDone.value = true
   stage.value = { ...stage.value, mode: 'none' }
   closeSocket()
-  viewers.value = 0
   liveState.value = 'no_class'
-  if (!pinnedByUrl) {
+  if (!pinnedByUrl.value) {
     // 刷新「当前课堂」并重新开始轮询：下节课到点后页面会自动进入
     initCurrentClass(true).finally(startPoll)
   }
@@ -749,7 +745,6 @@ function resetClassState() {
   itx.value = null
   itxDone.value = false
   itxAnswers.value = {}
-  itxText.value = ''
   itxSubmitting.value = false
   leftSec.value = 0
   slides.value = []
@@ -888,62 +883,12 @@ function sendMsg() {
   })
 }
 
-/* ==================== ⑤ 课堂互动 ==================== */
-
-const raceText = computed(() =>
-  itx.value?.interType === 'rush' ? (itxDone.value ? '已抢答' : '抢答') : '抢答'
-)
-const raceDone = computed(() => itx.value?.interType === 'rush' && itxDone.value)
-function doRace() {
-  if (!itx.value || itx.value.interType !== 'rush') {
-    ElMessage.warning('当前没有进行中的抢答 —— 等老师发起后这里会自动可用')
-    return
-  }
-  if (itxDone.value) return
-  itxText.value = '抢答'
-  submitItx()
-}
-
-const voteVisible = ref(false)
-
-const qaVisible = ref(false)
-const qaInput = ref('')
-function sendQA() {
-  const v = qaInput.value.trim()
-  if (!v) {
-    ElMessage.warning('请先填写问题描述')
-    return
-  }
-  if (classEnded.value) {
-    ElMessage.warning('课堂已结束，不能再提问')
-    return
-  }
-  if (hasSensitive(v)) {
-    ElMessage.warning('内容包含敏感词，已拦截')
-    return
-  }
-  if (!connected.value) {
-    ElMessage.warning('实时通道未连接，问题未发送')
-    return
-  }
-  send('chat', { content: '【提问】' + v, msgType: 'text' })
-  qaInput.value = ''
-  qaVisible.value = false
-  ElMessage.success('问题已发送到课堂消息')
-}
+/* ==================== ⑤ 随堂测试 / 互动 ==================== */
 
 const itx = ref(null)
 const itxAnswers = ref({})
-const itxText = ref('')
 const itxDone = ref(false)
 const itxSubmitting = ref(false)
-
-const itxTitle = computed(() => (itx.value?.interType === 'quiz' ? '随堂测试' : itx.value ? '课堂互动' : '随堂测试'))
-const itxTypeLabel = computed(
-  () =>
-    ({ quiz: '随堂测试', vote: '投票', rush: '抢答', discuss: '讨论', ask: '提问' }[itx.value?.interType] ||
-    '互动')
-)
 
 function itxOpts(q) {
   let arr = []
@@ -967,8 +912,12 @@ async function loadInteraction(interactionId) {
   if (!interactionId) return
   try {
     const d = await interactionDetail(SESSION_ID.value, interactionId)
+    // 学生端只保留随堂测试；投票 / 抢答 / 提问三项课堂互动已下线
+    if (d?.interType !== 'quiz') {
+      itx.value = null
+      return
+    }
     itx.value = d
-    itxText.value = ''
     const ans = {}
     ;(d?.questions || []).forEach((q) => {
       if (q.qType === 'multi') ans[q.questionId] = []
@@ -984,43 +933,32 @@ async function loadInteraction(interactionId) {
 
 async function submitItx() {
   const it = itx.value
-  if (!it || itxDone.value || itxSubmitting.value) return
+  if (!it || it.interType !== 'quiz' || itxDone.value || itxSubmitting.value) return
   // ★ 2026-11-10：课堂结束后禁止交卷（服务端已归档，提交必被拒）
   if (classEnded.value) {
     ElMessage.warning('课堂已结束，不能再提交')
     return
   }
-  let answer
-  if (it.interType === 'quiz') {
-    const list = (it.questions || []).map((q) => {
-      const v = itxAnswers.value[q.questionId]
-      return {
-        questionId: q.questionId,
-        answer: Array.isArray(v) ? v.slice().sort().join(',') : String(v || '').trim()
-      }
-    })
-    if (!list.some((x) => x.answer)) {
-      ElMessage.warning('请先作答再交卷')
-      return
+  const list = (it.questions || []).map((q) => {
+    const v = itxAnswers.value[q.questionId]
+    return {
+      questionId: q.questionId,
+      answer: Array.isArray(v) ? v.slice().sort().join(',') : String(v || '').trim()
     }
-    answer = { answers: list }
-  } else {
-    const text = itxText.value.trim()
-    if (!text) {
-      ElMessage.warning('请输入内容再提交')
-      return
-    }
-    answer = { text }
+  })
+  if (!list.some((x) => x.answer)) {
+    ElMessage.warning('请先作答再交卷')
+    return
   }
   itxSubmitting.value = true
   try {
     await answerInteraction(SESSION_ID.value, {
       interactionId: it.interactionId,
       interType: it.interType,
-      answer
+      answer: { answers: list }
     })
     itxDone.value = true
-    ElMessage.success(it.interType === 'quiz' ? '已交卷，等待老师公布结果' : '已提交')
+    ElMessage.success('已交卷，等待老师公布结果')
   } catch {
     // 重复提交后端返回 422，拦截器已提示
   } finally {
@@ -1028,9 +966,8 @@ async function submitItx() {
   }
 }
 
-/* ==================== ⑥ 倒计时 / 在线人数 ==================== */
+/* ==================== ⑥ 倒计时 ==================== */
 
-const viewers = ref(0)
 const leftSec = ref(0)
 const cd = computed(() => {
   const m = Math.floor(leftSec.value / 60)
@@ -1306,7 +1243,7 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="row" style="gap: 8px">
-            <span class="online-pill"><BaseIcon name="users" :size="13" />{{ viewers }} 人在线</span>
+            <span class="online-pill"><BaseIcon name="users" :size="13" />{{ onlineText }}</span>
             <el-button
               class="btn-white"
               @click="router.push({ name: 'StuAttendance', query: { sessionId: SESSION_ID } })"
@@ -1418,7 +1355,7 @@ onUnmounted(() => {
             <div class="between">
               <div class="card-title no-margin">课堂消息</div>
               <span class="small muted">
-                {{ classEnded ? '课堂已结束' : (connected ? (onlineCount > 0 ? onlineCount + ' 人在线' : '已连接') : '连接中…') }}
+                {{ classEnded ? '课堂已结束' : (connected ? onlineText : '连接中…') }}
               </span>
             </div>
             <div ref="msgBoxRef" class="chat-list mt12">
@@ -1492,10 +1429,10 @@ onUnmounted(() => {
             </ol>
           </el-card>
 
-          <!-- 随堂测试 / 互动 -->
+          <!-- 随堂测试 -->
           <el-card shadow="never" class="side-card">
             <div class="between">
-              <div class="card-title no-margin">{{ itxTitle }}</div>
+              <div class="card-title no-margin">随堂测试</div>
               <el-tag v-if="itx && leftSec > 0" type="warning" effect="light">
                 <BaseIcon name="timer" :size="11" />{{ cd }}
               </el-tag>
@@ -1503,8 +1440,8 @@ onUnmounted(() => {
 
             <template v-if="itx">
               <div class="small muted mt8">
-                {{ itxTypeLabel }}<template v-if="itx.title"> · {{ itx.title }}</template>
-                <template v-if="itx.interType === 'quiz'"> · {{ itx.questions.length }} 题</template>
+                随堂测试<template v-if="itx.title"> · {{ itx.title }}</template>
+                · {{ itx.questions.length }} 题
               </div>
 
               <template v-if="itx.interType === 'quiz'">
@@ -1542,16 +1479,6 @@ onUnmounted(() => {
                 </div>
               </template>
 
-              <el-input
-                v-else
-                v-model="itxText"
-                type="textarea"
-                :rows="2"
-                class="mt8"
-                :disabled="itxDone"
-                :placeholder="itx.interType === 'rush' ? '点下方按钮抢答' : '输入你的选择（如 A）或观点'"
-              />
-
               <el-button
                 type="primary"
                 class="w100 mt12"
@@ -1559,71 +1486,17 @@ onUnmounted(() => {
                 :disabled="itxDone"
                 @click="submitItx"
               >
-                {{ itxDone ? '已提交' : itx.interType === 'rush' ? '抢答' : itx.interType === 'quiz' ? '交卷' : '提交' }}
+                {{ itxDone ? '已提交' : '交卷' }}
               </el-button>
             </template>
 
-            <div v-else class="small muted mt8">老师尚未发起随堂测试或互动</div>
-          </el-card>
-
-          <!-- 课堂互动：抢答 / 投票 / 提问（发言已独立到下方「课堂消息」卡） -->
-          <el-card shadow="never" class="side-card">
-            <div class="between">
-              <div class="card-title no-margin">课堂互动</div>
-              <span class="small muted">抢答 / 投票 / 提问</span>
-            </div>
-            <div class="row mt12 acts">
-              <el-button size="small" :type="raceDone ? 'primary' : 'default'" :disabled="raceDone" @click="doRace">
-                <BaseIcon name="hand" :size="13" />{{ raceText }}
-              </el-button>
-              <el-button size="small" @click="voteVisible = true"><BaseIcon name="bar-chart-3" :size="13" />投票</el-button>
-              <el-button size="small" @click="qaVisible = true"><BaseIcon name="mic" :size="13" />提问</el-button>
-            </div>
-            <div class="small muted mt8">老师发起的互动会自动出现在这里，无需手动刷新</div>
+            <div v-else class="small muted mt8">老师尚未发起随堂测试</div>
           </el-card>
         </aside>
       </div>
 
       <!-- 课件本地预览（覆盖层，不接管主舞台） -->
       <SlidePeekDialog v-model="peekVisible" :slide="peeking" />
-
-      <!-- 投票 -->
-      <el-dialog v-model="voteVisible" title="课堂投票" width="440px">
-        <template v-if="itx && itx.interType === 'vote'">
-          <div class="small">
-            <b>{{ itx.title || '课堂投票' }}</b>
-            <span class="small muted"> · 由老师发起</span>
-          </div>
-          <el-input v-model="itxText" class="mt12" placeholder="输入你的选择（如 A）或观点" :disabled="itxDone" />
-          <div v-if="itxDone" class="small muted mt8">已提交，等待老师公布结果</div>
-        </template>
-        <div v-else class="small muted">当前没有进行中的投票。投票需由老师端发起，发起后这里会自动出现。</div>
-        <template #footer>
-          <el-button @click="voteVisible = false">关闭</el-button>
-          <el-button
-            v-if="itx && itx.interType === 'vote'"
-            type="primary"
-            :loading="itxSubmitting"
-            :disabled="itxDone"
-            @click="submitItx"
-          >
-            提交投票
-          </el-button>
-        </template>
-      </el-dialog>
-
-      <!-- 提问 -->
-      <el-dialog v-model="qaVisible" title="向老师提问" width="480px">
-        <div class="field-label">问题描述</div>
-        <el-input v-model="qaInput" type="textarea" :rows="4" placeholder="描述你的问题，老师将在课上或课后解答" />
-        <div class="small muted mt12 note">
-          <BaseIcon name="shield-check" :size="14" class="ic-brand" />提交内容将经过敏感词过滤；同一问题不会重复推送。
-        </div>
-        <template #footer>
-          <el-button @click="qaVisible = false">取消</el-button>
-          <el-button type="primary" @click="sendQA"><BaseIcon name="send" :size="14" />提交问题</el-button>
-        </template>
-      </el-dialog>
     </template>
   </div>
 </template>
