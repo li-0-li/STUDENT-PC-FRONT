@@ -273,6 +273,8 @@ const reportText = ref('')
 const reportUrl = ref('')
 const attUrl = ref('')
 const attName = ref('')
+/** ★ 2026-12-11 上传元信息：提交时必须和地址一起发 dataFiles，否则后端拿不到原始文件名 */
+const attMeta = ref(null)
 const attLoading = ref(false)
 const submitting = ref(false)
 
@@ -294,6 +296,7 @@ function openSubmit() {
   reportUrl.value = ''
   attUrl.value = ''
   attName.value = ''
+  attMeta.value = null
   submitVisible.value = true
 }
 /** 附件上传：统一走 utils/upload（空文件拦截 + 真实失败原因提示 + 兼容性处理） */
@@ -305,6 +308,7 @@ async function pickAttachment() {
     if (up) {
       attUrl.value = up.url
       attName.value = up.name
+      attMeta.value = up
     }
   } finally {
     attLoading.value = false
@@ -322,6 +326,9 @@ async function doSubmit() {
   try {
     const body = { formData: { conclusion: text || '见附件' } }
     if (attUrl.value || url) body.attachment = attUrl.value || url
+    // ★ 2026-12-11 带上上传元信息，后端才存得下原始文件名（只发 attachment 会退化成 uuid）
+    if (attMeta.value) body.dataFiles = [attMeta.value]
+    else if (body.attachment) body.dataFiles = [body.attachment]
     await submitLabReport(taskId.value, body)
     ElMessage.success(wasReturned ? '实验报告已重新提交，等待教师批阅' : '实验报告已提交，等待教师批阅')
     submitVisible.value = false

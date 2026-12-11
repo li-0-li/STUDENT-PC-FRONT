@@ -15,7 +15,7 @@ import { useRoute, useRouter } from 'vue-router'
 import BaseIcon from '@/components/base/BaseIcon.vue'
 import EmptyState from '@/components/base/EmptyState.vue'
 import {
-  downloadFile, fetchFileBuffer, fileKind, normalizeFileUrl, previewErrorText
+  downloadFile, fetchDocxPreview, fetchFileBuffer, fileKind, normalizeFileUrl, previewErrorText
 } from '@/utils/filePreview'
 import { DOC_SIZE_LIMIT, parseArchive, parseSheet, parseSlides, renderDocx } from '@/utils/docPreview'
 
@@ -44,7 +44,9 @@ const kind = computed(() => fileKind(url.value, title.value, typeQ.value))
 const label = computed(() => {
   const map = {
     docx: 'Word 文档', sheet: '表格', slides: '演示文稿',
-    text: '文本', archive: '压缩包'
+    text: '文本', archive: '压缩包',
+    // ★ 2026-12-11：旧版 .doc/.rtf/.wps 单独一类（OLE2 二进制，前端无法渲染），只引导下载
+    doc: 'Word 文档（旧版 .doc）'
   }
   if (map[kind.value]) return map[kind.value]
   return ({ image: '图片', video: '视频', pdf: 'PDF', other: LABEL[typeQ.value] || '文件' })[kind.value]
@@ -79,7 +81,14 @@ function resetForNewFile() {
  * 需要前端解析才能预览的类型（与 fileKind 统一）
  * docx / sheet / slides / text / archive，全部使用两跳读取 + 体积保护。
  */
-const officeKind = computed(() => ['docx', 'sheet', 'slides', 'text', 'archive'].includes(kind.value) ? kind.value : '')
+/**
+ * ★ 2026-12-11：把旧版 doc 也纳入前端解析分支——先按魔数探测（PK = OOXML），
+ *   是改名的 docx 就正常渲染，是真 OLE2 的 .doc 就由 renderDocx 抛 DOCX_NOT_ZIP，
+ *   落到「无法在线渲染，请下载后查看」的友好提示，不再冒出 jszip 的英文报错。
+ */
+const officeKind = computed(
+  () => ['docx', 'doc', 'sheet', 'slides', 'text', 'archive'].includes(kind.value) ? kind.value : ''
+)
 
 const loading = ref(false)
 const failed = ref('')
@@ -99,8 +108,16 @@ async function loadOffice() {
     if (buffer.byteLength > DOC_SIZE_LIMIT) throw new Error('文件超过 20MB')
     if (officeKind.value === 'text') {
       textData.value = new TextDecoder('utf-8').decode(buffer).slice(0, 200000)
-    } else if (officeKind.value === 'docx') {
-      await renderDocx(buffer, docxHost.value)
+    } else if (officeKind.value === 'docx' || officeKind.value === 'doc') {
+      try {
+        await renderDocx(buffer, docxHost.value)
+      } catch (e) {
+        // ★ 2026-12-11：真 OLE2 的旧版 .doc 前端渲染不了（浏览器没有 doc 渲染器），
+        //   请后端用 POI 转成 docx 后再渲染一次；改名导致的「假 docx」在第一跳就已成功，不会走到这里。
+        if (!/DOCX_NOT_ZIP/.test(String(e?.message || e))) throw e
+        const converted = await fetchDocxPreview(url.value)
+        await renderDocx(converted, docxHost.value)
+      }
     } else if (officeKind.value === 'sheet') {
       sheetData.value = parseSheet(buffer, 300).sheets
     } else if (officeKind.value === 'slides') {
@@ -169,7 +186,7 @@ onMounted(() => { document.title = title.value + ' · 资源预览' })
       <iframe v-else-if="kind === 'pdf' && embeddable" :src="url" class="rp-frame" title="PDF 预览" />
 
       <!-- Word（docx）：docx-preview 渲染，host 常驻以避免加载态切换丢容器 -->
-      <div v-else-if="officeKind === 'docx'" class="rp-doc">
+      <div v-else-if="officeKind === 'docx' || officeKind === 'doc'" class="rp-doc">
         <div ref="docxHost" class="rp-docx"></div>
         <div v-if="loading" class="rp-tip">正在加载文档…</div>
         <div v-else-if="failed" class="rp-tip err">{{ failed }}，请下载后查看</div>
@@ -261,7 +278,9 @@ onMounted(() => { document.title = title.value + ' · 资源预览' })
           :desc="
             !hasUrl
               ? '该资源没有可预览的文件（教师端上传记录异常，请联系教师重新上传）'
-              : label + '格式不支持在线预览，请下载后查看'
+              : kind === 'doc'
+                ? '旧版 Word 文档（.doc/.rtf/.wps）是二进制格式，浏览器无法在线渲染，请下载后用 Word / WPS 打开'
+                : label + '格式不支持在线预览，请下载后查看'
           "
         >
           <el-button v-if="hasUrl" type="primary" @click="download">下载文件</el-button>

@@ -19,6 +19,12 @@ export const DOC_SIZE_LIMIT = 20 * 1024 * 1024
 /** Word（.docx）：把 OOXML 渲染进 host，返回 { rendered: true } */
 export async function renderDocx(buffer, host) {
   if (!host) throw new Error('渲染容器缺失')
+  // ★ 2026-12-11：进 renderAsync 之前先验魔数。.doc（OLE2）或改了扩展名的 txt/pdf
+  //   交给 docx-preview 只会抛 "Can't find end of central directory : is this a zip file?"，
+  //   这里提前拦下并给可识别标记，由 previewErrorText 翻成人话。
+  const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength || 0))
+  const isZip = head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b // 'PK'
+  if (!isZip) throw new Error('DOCX_NOT_ZIP')
   host.innerHTML = ''
   await renderAsync(buffer, host, null, {
     className: 'stu-docx',

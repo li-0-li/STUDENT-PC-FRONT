@@ -85,8 +85,21 @@ export async function pickAndUpload({ bizType = '', maxMB = 20, accept = '' } = 
     const up = await uploadFile(f, bizType)
     const url = up?.url || ''
     if (!url) throw new Error('服务端未返回文件地址')
-    ElMessage.success('附件已添加')
-    return { url, name: up?.fileName || f.name }
+    ElMessage.success(up?.converted
+      ? `附件已添加，${up?.uploadedFilename || f.name} 已自动转换为 DOCX`
+      : '附件已添加')
+    // ★ 2026-12-11 元信息必须整体带回：调用方要把 dataFiles 一起提交，
+    // 否则后端只能从地址推导文件名，展示时退化成服务端对象名里的 uuid。
+    return {
+      url,
+      name: up?.fileName || f.name,
+      objectKey: up?.objectKey || '',
+      uploadedFilename: up?.uploadedFilename || f.name,
+      sourceExt: up?.sourceExt || '',
+      targetExt: up?.targetExt || '',
+      converted: !!up?.converted,
+      formatCheck: up?.formatCheck || null
+    }
   } catch (e) {
     const msg = String(e?.message || '')
     if (/上传文件不能为空/.test(msg)) {
