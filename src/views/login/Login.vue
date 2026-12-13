@@ -268,7 +268,7 @@ onMounted(async () => {
         <div v-show="MODE === 'pwd'">
           <div class="field">
             <label>账号</label>
-            <input v-model="account" class="input" placeholder="学号 / 工号 / 手机号 / 邮箱" @keyup.enter="doLogin" />
+            <input v-model="account" class="input" placeholder="工号 / 学号" @keyup.enter="doLogin" />
           </div>
           <div class="field">
             <label>密码</label>

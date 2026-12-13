@@ -379,7 +379,7 @@ const STEP_TYPE_LABEL = {
   teach: '讲授',
   practice: '练习',
   discuss: '讨论',
-  vote: '投票',
+  vote: '投票（历史）',
   quiz: '测试',
   summary: '小结',
   homework: '作业'

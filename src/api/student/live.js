@@ -38,7 +38,7 @@ export function signinDetail(sessionId) {
   return request.get(`/api/v1/sessions/${sessionId}/signin`)
 }
 
-/** 表 3-15 课堂互动参与（投票 / 抢答 / 课堂测试作答） */
+/** 表 3-15 课堂互动参与（抢答 / 课堂测试作答；vote 仅兼容历史记录） */
 export function answerInteraction(sessionId, data) {
   return request.post(`/api/v1/sessions/${sessionId}/interactions`, data)
 }
