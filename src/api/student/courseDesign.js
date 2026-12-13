@@ -19,7 +19,7 @@ export function getCourseDesign(designId) {
   return request.get(`/api/v1/course-designs/${designId}`)
 }
 
-/** 提交 / 退回后重交：{ text, files:[{name,objectKey,size}] } */
+/** 提交 / 退回后重交：{ answers:[{type:'text',name,content} | {type:'file',name,objectKey,size}] } */
 export function submitCourseDesign(designId, data) {
   return request.post(`/api/v1/course-designs/${designId}/submissions`, data)
 }

@@ -17,7 +17,8 @@ import EmptyState from '@/components/base/EmptyState.vue'
 import {
   listCourseDesigns,
   getCourseDesign,
-  submitCourseDesign
+  submitCourseDesign,
+  getMyCourseDesignSubmission
 } from '@/api/student/courseDesign'
 import { myCourses } from '@/api/student/course'
 import { uploadFile } from '@/api/auth'
@@ -184,9 +185,21 @@ const overdue = computed(() => {
   const d = parseTime(detail.value?.deadline)
   return !!d && Date.now() > d.getTime()
 })
-/** 后端把最新提交摘要平铺在 VO 顶层；旧接口仍可能返回 mySubmission，优先取旧字段。 */
+/** 后端把最新提交摘要平铺在 VO 顶层；作答内容在 /submission 的 answers 中。 */
+const submissionDetail = ref(null)
+function answersOf(value) {
+  if (Array.isArray(value)) return value
+  if (typeof value !== 'string') return []
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
 const mySubmission = computed(() => {
   const d = detail.value
+  if (submissionDetail.value) return submissionDetail.value
   if (!d?.submissionId) return d?.mySubmission || null
   return d.mySubmission || {
     submissionId: d.submissionId,
@@ -198,6 +211,21 @@ const mySubmission = computed(() => {
     isLate: d.isLate,
     submitTime: d.submitTime
   }
+})
+const submissionText = computed(() => {
+  const s = mySubmission.value
+  if (!s) return ''
+  if (typeof s.text === 'string' && s.text) return s.text
+  const item = answersOf(s.answers).find((a) => a && a.type === 'text')
+  return item ? item.content || '' : ''
+})
+const submissionFiles = computed(() => {
+  const s = mySubmission.value
+  if (!s) return []
+  if (Array.isArray(s.files) && s.files.length) return s.files
+  return answersOf(s.answers)
+    .filter((a) => a && a.type === 'file' && a.objectKey)
+    .map((a) => ({ name: a.name || '附件', objectKey: a.objectKey, size: a.size }))
 })
 const subStatus = computed(() => statusCode(detail.value))
 const currentStatus = computed(() => (detail.value ? statusOf(detail.value) : null))
@@ -264,10 +292,9 @@ const uploading = ref(false)
 const submitting = ref(false)
 
 function resetForm() {
-  const sub = mySubmission.value
   form.value = {
-    text: subStatus.value === 'returned' ? (sub?.text || '') : '',
-    files: subStatus.value === 'returned' ? (sub?.files || []).map((f) => ({ ...f })) : []
+    text: subStatus.value === 'returned' ? submissionText.value : '',
+    files: subStatus.value === 'returned' ? submissionFiles.value.map((f) => ({ ...f })) : []
   }
 }
 async function addFile() {
@@ -314,10 +341,16 @@ async function doSubmit() {
   }
   submitting.value = true
   try {
-    await submitCourseDesign(designId.value, {
-      text: form.value.text.trim(),
-      files: form.value.files
+    // 后端契约：answers 为 text/file 项数组；文字项与附件项都要显式带 type
+    const answers = []
+    const text = form.value.text.trim()
+    if (text) answers.push({ type: 'text', name: '设计说明', content: text })
+    form.value.files.forEach((f) => {
+      if (f?.objectKey) {
+        answers.push({ type: 'file', name: f.name || '附件', objectKey: f.objectKey, size: f.size })
+      }
     })
+    await submitCourseDesign(designId.value, { answers })
     ElMessage.success('提交成功，等待教师批改')
     await loadDetail()
   } catch (e) {
@@ -353,10 +386,20 @@ async function loadDetail() {
   try {
     const d = await getCourseDesign(designId.value)
     detail.value = d || null
-    if (!d) loadError.value = '课程设计不存在或未发布'
-    else resetForm()
+    submissionDetail.value = null
+    if (!d) {
+      loadError.value = '课程设计不存在或未发布'
+    } else {
+      try {
+        submissionDetail.value = await getMyCourseDesignSubmission(designId.value)
+      } catch {
+        submissionDetail.value = null
+      }
+      resetForm()
+    }
   } catch (e) {
     detail.value = null
+    submissionDetail.value = null
     loadError.value = e?.message || '课程设计加载失败'
   } finally {
     loading.value = false
@@ -591,11 +634,11 @@ onMounted(() => {
                 <div class="pre-line">{{ mySubmission.teacherComment }}</div>
               </el-descriptions-item>
               <el-descriptions-item label="设计说明">
-                <div class="pre-line">{{ mySubmission?.text || '—' }}</div>
+                <div class="pre-line">{{ submissionText || '—' }}</div>
               </el-descriptions-item>
               <el-descriptions-item label="附件">
-                <div v-if="mySubmission?.files?.length" class="file-list">
-                  <div v-for="(f, i) in mySubmission.files" :key="i" class="file-row">
+                <div v-if="submissionFiles.length" class="file-list">
+                  <div v-for="(f, i) in submissionFiles" :key="`${f.objectKey}-${i}`" class="file-row">
                     <BaseIcon name="file-text" :size="16" />
                     <span class="file-name">{{ f.name || '附件' }}</span>
                     <span class="muted small">{{ readableSize(f.size) }}</span>
