@@ -80,6 +80,18 @@ export const useUserStore = defineStore('user', () => {
     useMessageStore().reset()
   }
 
+  /**
+   * 跨端单点登录：别的端的登录页校验通过后整页跳转过来，URL 带 ?token=。
+   * 这里直接写登录态（用户信息交给 PcShell 的 fetchInfo 拉），
+   * 必须同时更新 pinia 的 token —— 只写 storage 的话路由守卫读 isLogin 仍是 false，会被踢回登录页。
+   */
+  function applyToken(value, remember = true) {
+    token.value = value || ''
+    if (value) setToken(value, remember)
+    else clearToken()
+    useMessageStore().reset()
+  }
+
   /** 菜单权限点（后端 sys_permission 返回，接口文档 表 5-15 的端侧对应接口） */
   function setPerms(list) {
     perms.value = list || []
@@ -96,6 +108,7 @@ export const useUserStore = defineStore('user', () => {
     loginByCode,
     fetchInfo,
     logout,
+    applyToken,
     setPerms
   }
 })

@@ -1,389 +1,261 @@
-<script setup>
-/**
- * 登录页
- * ★ 1:1 还原 ui-prototype/pc/login.html（结构 / 文案 / 交互逐块对齐）
- *
- * 2026-10-12 若依迁移后的接口口径：
- * - 登录走**若依统一鉴权**：POST /login { username, password, code?, uuid? }
- *   → 响应 { code:200, msg, token }（token 在顶层，由 api/request.js 兜住）
- * - 图形验证码：后端开启（sys_config: sys.account.captchaEnabled=true）时用若依
- *   GET /captchaImage 的图片与 uuid；关闭时退回原型 canvas 本地演示码（仅前端校验、不提交）
- * - 登录成功后查 GET /api/v1/users/me（M-D 模块）取真实角色再跳转
- *
- * 与原型保留的差异（事实约束，非自作主张）：
- * - 邮箱/手机验证码登录：契约表 2-3/2-4 与若依都没有对应接口（自研后端也从未实现），
- *   故保持原型的演示行为并提示改用密码登录。
- */
-import { ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { useUserStore } from '@/store/user'
-import { getCaptcha, sendCaptcha } from '@/api/auth'
-import BaseIcon from '@/components/base/BaseIcon.vue'
-
-const route = useRoute()
-const router = useRouter()
-const userStore = useUserStore()
-
-/* ---------- 身份（照原型 ROLES） ---------- */
-const ROLES = {
-  admin: { label: '管理员', hint: '以管理员身份登录，进入管理后台', home: '/admin/dashboard' },
-  teacher: { label: '老师', hint: '以教师身份登录，进入教学工作台', home: '/teacher/courses' },
-  student: { label: '学生', hint: '以学生身份登录，进入学习中心', home: '/student/courses' }
-}
-const ROLE = ref('student')
-const roleMeta = [
-  { key: 'admin', name: '管理员', desc: '后台管理', icon: 'shield-check' },
-  { key: 'teacher', name: '老师', desc: '教学工作台', icon: 'presentation' },
-  { key: 'student', name: '学生', desc: '学习中心', icon: 'graduation-cap' }
-]
-function pickRole(key) {
-  ROLE.value = key
-}
-
-/* ---------- 登录方式切换（pwd / mail / phone） ---------- */
-const MODE = ref('pwd')
-const MODES = [
-  { key: 'pwd', label: '密码登录' },
-  { key: 'mail', label: '邮箱验证码登录' },
-  { key: 'phone', label: '手机验证码登录' }
-]
-function pickMode(key) {
-  MODE.value = key
-}
-
-/* ---------- 表单 ---------- */
-const account = ref('')
-const password = ref('')
-const remember = ref(true)
-const capInput = ref('')
-const loading = ref(false)
-
-/* ---------- 图形验证码 ----------
- * 与教师端同一姿势（2026-11-17 起）：只跟随后端开关 sys_config: sys.account.captchaEnabled
- *   开启 → 用若依 GET /captchaImage 返回的图片 + uuid，登录时一起提交，由后端校验
- *   关闭 → 整块不渲染、不校验、不提交
- * （此前关闭时还会生成 canvas 本地演示码，逼用户照抄随机字母，与教师端不一致）
- */
-const serverCaptcha = ref(false) // true = 后端（若依）开启了图形验证码
-const captchaImg = ref('')
-const captchaUuid = ref('')
-
-async function loadCaptcha() {
-  try {
-    const c = await getCaptcha()
-    serverCaptcha.value = !!c?.captchaEnabled
-    captchaImg.value = c?.img || ''
-    captchaUuid.value = c?.uuid || ''
-  } catch (e) {
-    // 取不到就当作后端未开启验证码：不渲染验证码，是否校验完全由后端决定
-    serverCaptcha.value = false
-  }
-}
-function refreshCaptcha() {
-  if (serverCaptcha.value) loadCaptcha()
-  capInput.value = ''
-}
-
-/* ---------- 验证码登录（真实接口：scene=login；短信/邮件为模拟发送，回显码固定展示） ---------- */
-const mailInput = ref('')
-const mailCode = ref('')
-const phoneInput = ref('')
-const phoneCode = ref('')
-/** 演示期回显的验证码（每个 tab 一份，页面内固定展示） */
-const demoCodes = ref({ mail: '', phone: '' })
-const CD = ref({ mail: 0, phone: 0 })
-const mailBtnText = ref('获取验证码')
-const phoneBtnText = ref('获取验证码')
-
-async function sendCode(kind) {
-  const isMail = kind === 'mail'
-  const v = (isMail ? mailInput.value : phoneInput.value).trim()
-  if (CD.value[kind] > 0) return
-  if (isMail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) {
-    ElMessage.warning('请输入正确的邮箱地址')
-    return
-  }
-  if (!isMail && !/^1[3-9]\d{9}$/.test(v)) {
-    ElMessage.warning('请输入正确的 11 位手机号')
-    return
-  }
-  try {
-    const d = await sendCaptcha({ channel: isMail ? 'email' : 'phone', target: v, scene: 'login' })
-    demoCodes.value[kind] = d?.code || ''
-    ElMessage.success('验证码已发送至 ' + (isMail ? v : v.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2')))
-  } catch {
-    return // 60s 间隔 / 限流等由拦截器提示
-  }
-  CD.value[kind] = 60
-  const btnText = isMail ? mailBtnText : phoneBtnText
-  btnText.value = '60 秒后重发'
-  const tk = setInterval(() => {
-    CD.value[kind]--
-    if (CD.value[kind] <= 0) {
-      clearInterval(tk)
-      btnText.value = '获取验证码'
-    } else {
-      btnText.value = CD.value[kind] + ' 秒后重发'
-    }
-  }, 1000)
-}
-
-/* ---------- 登录 ---------- */
-async function doLogin() {
-  if (MODE.value === 'pwd') {
-    // 只有后端开启图形验证码（serverCaptcha=true）时才要求填写；关闭时整块不渲染
-    if (serverCaptcha.value && !capInput.value.trim()) {
-      ElMessage.warning('请输入图形验证码')
-      return
-    }
-    if (!account.value.trim() || !password.value) {
-      ElMessage.warning('请输入账号与密码')
-      return
-    }
-    loading.value = true
-    try {
-      // 学生端登录入口：POST /api/v1/auth/login { username, password, rememberMe }
-      // （图形验证码后端未开启，不提交 code/uuid；开启时后端会校验）
-      // rememberMe=true → 后端签发 7 天令牌，前端 token 落 localStorage；
-      // false → 2 小时令牌 + sessionStorage（关浏览器即失效）。
-      const payload = { username: account.value.trim(), password: password.value, rememberMe: remember.value }
-      if (serverCaptcha.value) {
-        payload.code = capInput.value.trim()
-        payload.uuid = captchaUuid.value
-      }
-      const data = await userStore.login(payload)
-      const target = route.query.redirect || ROLES[ROLE.value].home
-      ElMessage.success('登录成功')
-      // 以响应里的真实角色为准（身份卡片只是引导）；缺 role 时再查 GET /api/v1/users/me
-      let real = data?.role
-      if (!real) {
-        try {
-          const me = await userStore.fetchInfo()
-          real = Array.isArray(me?.roles) ? me.roles[0] : me?.role
-        } catch (e) {
-          // 取不到就用身份卡片选择的角色兜底
-        }
-      }
-      const home = real && ROLES[real] ? ROLES[real].home : target
-      router.push(route.query.redirect || home)
-    } catch (e) {
-      // 登录失败（含验证码错误）时刷新验证码，避免重复提交同一个无效 uuid
-      if (serverCaptcha.value) refreshCaptcha()
-    } finally {
-      loading.value = false
-    }
-    return
-  }
-  // 验证码登录：契约里没有对应接口（只有发送验证码 表 2-3），提示改用密码登录
-  const isMail = MODE.value === 'mail'
-  const val = (isMail ? mailInput.value : phoneInput.value).trim()
-  const code = (isMail ? mailCode.value : phoneCode.value).trim()
-  if (isMail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
-    ElMessage.warning('请输入正确的邮箱地址')
-    return
-  }
-  if (!isMail && !/^1[3-9]\d{9}$/.test(val)) {
-    ElMessage.warning('请输入正确的 11 位手机号')
-    return
-  }
-  if (!code) {
-    ElMessage.warning('请输入验证码')
-    return
-  }
-  loading.value = true
-  try {
-    // 真实接口：POST /api/v1/auth/login-by-code（手机号/邮箱 + scene=login 验证码）
-    const data = await userStore.loginByCode({ target: val, code })
-    ElMessage.success('登录成功')
-    const real = data?.role
-    const home = real && ROLES[real] ? ROLES[real].home : ROLES[ROLE.value].home
-    router.push(route.query.redirect || home)
-  } catch {
-    // 验证码错误 / 账号未注册等业务错误由拦截器统一提示
-  } finally {
-    loading.value = false
-  }
-}
-
-/* ---------- URL 参数支持（照原型）：?m=mail|phone&role=admin|teacher|student ---------- */
-onMounted(async () => {
-  await loadCaptcha()
-  const m = route.query.m
-  const r = route.query.role
-  if (r && ROLES[r]) ROLE.value = r
-  if (m && ['pwd', 'mail', 'phone'].includes(m)) MODE.value = m
-})
-</script>
-
 <template>
   <div class="auth-wrap">
     <div class="auth-card">
+      <!-- 左：品牌视觉 -->
       <div class="auth-hero">
         <div class="cap">
           <span class="cap-icons">
-            <BaseIcon name="book-open" :size="34" />
-            <BaseIcon name="graduation-cap" :size="40" />
-            <BaseIcon name="message-circle" :size="34" />
+            <el-icon><Notebook /></el-icon>
+            <el-icon><Reading /></el-icon>
+            <el-icon><ChatDotRound /></el-icon>
           </span>
         </div>
-        <h3>智能教学，高效协同</h3>
-        <p>覆盖教、学、管、评全场景</p>
+        <div class="hero-foot">
+          <h3>智能教学，高效协同</h3>
+          <p>覆盖教、学、管、评全场景</p>
+        </div>
       </div>
 
+      <!-- 右：登录表单 -->
       <div class="auth-form">
         <h2>欢迎回来</h2>
-        <p class="sub">{{ ROLES[ROLE].hint }}</p>
+        <p class="sub">{{ current.hint }}</p>
 
-        <!-- 登录方式：密码 / 邮箱验证码 / 手机验证码 -->
-        <div class="mtab-wrap">
-          <span class="pilltabs">
-            <span
-              v-for="m in MODES"
-              :key="m.key"
-              class="pill"
-              :class="{ active: MODE === m.key }"
-              @click="pickMode(m.key)"
-            >{{ m.label }}</span>
-          </span>
-        </div>
-
-        <!-- 身份选择：管理员 / 教师 / 学生 -->
         <div class="role-tabs">
           <div
             v-for="r in roleMeta"
             :key="r.key"
             class="role-tab"
-            :class="{ active: ROLE === r.key }"
+            :class="{ active: role === r.key }"
             @click="pickRole(r.key)"
           >
-            <span class="dot"><BaseIcon name="check" :size="11" /></span>
-            <span class="ric"><BaseIcon :name="r.icon" :size="19" /></span>
-            <span>{{ r.name }}</span>
+            <span class="dot"><el-icon><Check /></el-icon></span>
+            <span class="ric"><el-icon><component :is="r.icon" /></el-icon></span>
+            <span>{{ r.label }}</span>
             <span class="rdesc">{{ r.desc }}</span>
           </div>
         </div>
+        <p class="role-note">
+          登录时校验账号身份：与所选卡片不一致将被拒绝并提示，请选择与账号匹配的身份。
+        </p>
 
-        <!-- ① 密码登录 -->
-        <div v-show="MODE === 'pwd'">
+        <el-form ref="formRef" :model="form" :rules="rules" @submit.prevent>
           <div class="field">
             <label>账号</label>
-            <input v-model="account" class="input" placeholder="工号 / 学号" @keyup.enter="doLogin" />
+            <el-input
+              v-model="form.username"
+              placeholder="工号 / 学号 / 手机号 / 邮箱"
+              autocomplete="off"
+              @keyup.enter="doLogin"
+            />
           </div>
           <div class="field">
             <label>密码</label>
-            <input v-model="password" class="input" type="password" placeholder="请输入密码" @keyup.enter="doLogin" />
-          </div>
-          <div v-if="serverCaptcha" class="field">
-            <label>图形验证码</label>
-            <div class="row" style="gap: 10px">
-              <input
-                v-model="capInput"
-                class="input"
-                placeholder="输入右侧 4 位字符"
-                maxlength="4"
-                style="flex: 1; letter-spacing: 3px; text-transform: uppercase"
-                autocomplete="off"
-                @keyup.enter="doLogin"
-              />
-              <img
-                :src="'data:image/gif;base64,' + captchaImg"
-                alt="验证码"
-                title="点击刷新验证码"
-                style="width: 104px; height: 40px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; background: #f8fafc; flex: none"
-                @click="refreshCaptcha"
-              />
-            </div>
+            <el-input
+              v-model="form.password"
+              type="password"
+              show-password
+              placeholder="请输入密码"
+              autocomplete="off"
+              @keyup.enter="doLogin"
+            />
           </div>
           <div class="between">
-            <label class="chk"><input v-model="remember" type="checkbox" /> 记住我</label>
-            <router-link to="/forgot-password">忘记密码？</router-link>
+            <span class="muted small">账号由教务处统一创建</span>
+            <span class="muted small">忘记密码请联系系统管理员</span>
           </div>
-        </div>
 
-        <!-- ② 邮箱验证码登录 -->
-        <div v-show="MODE === 'mail'">
-          <div class="bind-note">
-            <BaseIcon name="mail" :size="14" />
-            <span>仅<b>已绑定邮箱</b>的账号可用此方式登录。未绑定邮箱的账号请改用密码登录，或登录后在「个人资料 → 绑定邮箱」中完成绑定。</span>
-          </div>
-          <div class="field">
-            <label>邮箱</label>
-            <input v-model="mailInput" class="input" placeholder="请输入已绑定的邮箱" />
-          </div>
-          <div class="field">
-            <label>邮箱验证码</label>
-            <div class="row" style="gap: 10px">
-              <input v-model="mailCode" class="input" placeholder="6 位验证码" maxlength="6" style="flex: 1; letter-spacing: 3px" />
-              <button class="btn btn-outline" style="flex: none; white-space: nowrap" :disabled="CD.mail > 0" @click="sendCode('mail')">
-                {{ mailBtnText }}
-              </button>
-            </div>
-            <div v-if="demoCodes.mail" class="demo-code">
-              <BaseIcon name="info" :size="13" />
-              演示验证码：<b>{{ demoCodes.mail }}</b>
-              <span class="muted">（演示环境为模拟发送）</span>
-            </div>
-          </div>
-        </div>
+          <el-button
+            type="primary"
+            class="login-btn"
+            :loading="loading"
+            :disabled="loading"
+            @click="doLogin"
+          >
+            {{ loading ? '登录中…' : '登 录' }}
+          </el-button>
+        </el-form>
 
-        <!-- ③ 手机验证码登录 -->
-        <div v-show="MODE === 'phone'">
-          <div class="bind-note">
-            <BaseIcon name="smartphone" :size="14" />
-            <span>仅<b>已绑定手机号</b>的账号可用此方式登录。未绑定手机的账号请改用密码登录，或登录后在「个人资料 → 绑定手机号」中完成绑定。</span>
-          </div>
-          <div class="field">
-            <label>手机号</label>
-            <input v-model="phoneInput" class="input" placeholder="请输入已绑定的手机号" maxlength="11" />
-          </div>
-          <div class="field">
-            <label>短信验证码</label>
-            <div class="row" style="gap: 10px">
-              <input v-model="phoneCode" class="input" placeholder="6 位验证码" maxlength="6" style="flex: 1; letter-spacing: 3px" />
-              <button class="btn btn-outline" style="flex: none; white-space: nowrap" :disabled="CD.phone > 0" @click="sendCode('phone')">
-                {{ phoneBtnText }}
-              </button>
-            </div>
-            <div v-if="demoCodes.phone" class="demo-code">
-              <BaseIcon name="info" :size="13" />
-              演示验证码：<b>{{ demoCodes.phone }}</b>
-              <span class="muted">（演示环境为模拟发送）</span>
-            </div>
-          </div>
-        </div>
-
-        <button class="btn btn-primary btn-block" style="padding: 12px" :disabled="loading" @click="doLogin">
-          {{ loading ? '登录中…' : '登 录' }}
-        </button>
-        <p class="center small muted mt16">
-          还没有账号？<router-link to="/register">立即注册</router-link>（管理员账号不开放注册，由系统管理员创建）
-        </p>
-        <details class="demo">
-          <summary>演示账号（与服务器库同步，点击展开）</summary>
-          <div class="demo-body">
-            <div><code>admin</code> / <code>13800000001</code> — 管理员 系统管理员  邮箱<span class="tag-ok">已绑定</span>  手机<span class="tag-ok">已绑定</span></div>
-            <div><code>zhanglaoshi</code> / <code>13800000002</code> — 教师 张老师  邮箱<span class="tag-ok">已绑定</span>  手机<span class="tag-ok">已绑定</span></div>
-            <div><code>lihaoyi</code> / <code>13800000003</code> — 学生 刘浩艺  邮箱<span class="tag-ok">已绑定</span>  手机<span class="tag-ok">已绑定</span></div>
-            <div class="muted" style="margin-top: 6px">
-              以上账号密码均为 <b>admin123</b>；也可用「手机号 + 验证码」免密登录（点「获取验证码」后页面内显示演示验证码）。
-            </div>
-          </div>
-        </details>
+        <el-alert v-if="notice" type="warning" :closable="false" show-icon :title="notice" class="mt12" />
+        <el-alert v-if="errMsg" type="error" :closable="false" show-icon :title="errMsg" class="mt12" />
       </div>
     </div>
   </div>
 </template>
 
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Check, ChatDotRound, Notebook, Reading, Tools, User } from '@element-plus/icons-vue'
+import { useUserStore } from '@/store/user'
+
+// ===== 本端身份（各端 .env 的 VITE_APP_END）=====
+const END = import.meta.env.VITE_APP_END || 'student'
+const HOME = { admin: '/admin/dashboard', teacher: '/course', student: '/student/courses' }[END] || '/'
+
+// ===== 三个身份与三端地址 =====
+const ENDS = {
+  admin: { label: '管理员', desc: '后台管理', hint: '以管理员身份登录，进入管理后台', icon: Tools },
+  teacher: { label: '老师', desc: '教学工作台', hint: '以教师身份登录，进入教学工作台', icon: User },
+  student: { label: '学生', desc: '学习中心', hint: '以学生身份登录，进入学习中心', icon: Reading }
+}
+// 开发环境走 .env.development 的绝对地址（三端各占一个端口），生产走同域网关子路径
+const URLS = {
+  admin: import.meta.env.VITE_ADMIN_URL || '/admin/',
+  teacher: import.meta.env.VITE_TEACHER_URL || '/teacher/',
+  student: import.meta.env.VITE_STUDENT_URL || '/student/'
+}
+// 目标端是否为 hash 路由（教师端、学生端是，管理端是 history）
+const TARGET_HASH = { admin: false, teacher: true, student: true }
+// 三个登录接口：同一个后端，签发的 token 三端通用
+const LOGIN_API = {
+  admin: '/login',
+  teacher: '/api/v1/teacher/auth/login',
+  student: '/api/v1/auth/login'
+}
+
+const route = useRoute()
+const router = useRouter()
+// 学生端 token 直接写 @/api/request 的存储（remember=true 落 localStorage，与后端 7 天令牌对应）
+
+const formRef = ref(null)
+const role = ref(END)
+const roleMeta = Object.keys(ENDS).map((k) => ({ key: k, ...ENDS[k] }))
+const form = reactive({ username: '', password: '' })
+const loading = ref(false)
+const errMsg = ref('')
+const notice = ref('')
+const current = computed(() => ENDS[role.value] || ENDS[END])
+
+const rules = {
+  username: [{ required: true, message: '请输入账号', trigger: 'blur' }],
+  password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
+}
+
+function pickRole(key) {
+  role.value = key
+  errMsg.value = ''
+}
+
+const userStore = useUserStore()
+
+function saveToken(token) {
+  // 必须同时写 pinia：只落 storage 的话路由守卫读 store.token 仍为空，登录成功也会被踢回本页
+  userStore.applyToken(token, true)
+}
+
+// 按所选身份调用对应端的登录接口（返回结构各不相同，统一取 token）
+async function loginByRole(roleKey, username, password) {
+  const body = { username, password }
+  if (roleKey === 'student') body.rememberMe = true
+  const res = await fetch(LOGIN_API[roleKey], {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  })
+  const json = await res.json().catch(() => ({}))
+  const ok = json.code === 200 || json.code === 0
+  const token = json.token || (json.data && (json.data.token || json.data.accessToken)) || ''
+  if (!ok || !token) {
+    throw new Error(json.msg || json.message || '账号或密码错误')
+  }
+  return token
+}
+
+// 校验账号真实角色：若依 /getInfo，任何端签发的 token 都能读
+async function fetchRoles(token) {
+  const res = await fetch('/getInfo', { headers: { Authorization: 'Bearer ' + token } })
+  const json = await res.json().catch(() => ({}))
+  return Array.isArray(json.roles) ? json.roles : []
+}
+
+function urlOf(roleKey, token) {
+  const base = URLS[roleKey]
+  const q = 'token=' + encodeURIComponent(token)
+  return TARGET_HASH[roleKey] ? base + '#/login?' + q : base + 'login?' + q
+}
+
+async function doLogin() {
+  errMsg.value = ''
+  if (loading.value) return
+  if (!form.username.trim()) { errMsg.value = '请输入账号'; return }
+  if (!form.password) { errMsg.value = '请输入密码'; return }
+  loading.value = true
+  try {
+    const token = await loginByRole(role.value, form.username.trim(), form.password)
+    const roles = await fetchRoles(token)
+    if (roles.length && !roles.includes(role.value)) {
+      const label = roles.map((r) => (ENDS[r] ? ENDS[r].label : r)).join(' / ')
+      throw new Error('该账号是「' + label + '」身份，与所选卡片不一致，请切换后重新登录')
+    }
+    if (role.value === END) {
+      saveToken(token)
+      ElMessage.success('登录成功')
+      router.replace(typeof route.query.redirect === 'string' ? route.query.redirect : HOME)
+      return
+    }
+    ElMessage.success('登录成功，正在进入' + ENDS[role.value].label + '端')
+    window.location.assign(urlOf(role.value, token))
+  } catch (err) {
+    errMsg.value = (err && err.message) || '登录失败，请检查账号与密码'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  try {
+    const reason = window.sessionStorage.getItem('zk-login-notice')
+    if (reason) {
+      notice.value = reason
+      window.sessionStorage.removeItem('zk-login-notice')
+    }
+  } catch (e) {
+    // 存储不可用时忽略
+  }
+  // 接收其它端跳转过来的 token（URL 上带 ?token=），存入本端存储后进首页
+  const t = route.query.token
+  if (typeof t === 'string' && t) {
+    saveToken(t)
+    ElMessage.success('登录成功')
+    const target = typeof route.query.redirect === 'string' ? route.query.redirect : HOME
+    router.replace(target)
+  }
+})
+</script>
+
 <style scoped>
-/* ===== auth 布局（对齐 theme.css §登录注册） ===== */
+/* 登录页自包含配色：不依赖各端全局 CSS 变量，保证三端视觉完全一致 */
 .auth-wrap {
+  --bg-subtle: #f4f7f6;
+  --border: #e3e8e7;
+  --border-strong: #d5dcdb;
+  --ink-900: #10201d;
+  --ink-700: #2f403d;
+  --ink-600: #475855;
+  --ink-500: #667674;
+  --ink-400: #869593;
+  --bg-soft: #f0f4f3;
+  --brand-100: #d4f1ec;
+  --brand-300: #7fd4c9;
+  --brand-400: #4cc3b4;
+  --brand-600: #0f8f83;
+  --brand-700: #0f766e;
+  --primary: #0f766e;
+  --primary-softer: #eaf7f5;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 18px;
+  --sh-1: 0 1px 3px rgba(15, 118, 110, 0.12);
+  --sh-3: 0 14px 36px rgba(16, 32, 29, 0.12);
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 40px;
+  padding: 40px 24px;
   background: var(--bg-subtle);
+  box-sizing: border-box;
 }
 .auth-card {
   width: min(880px, 100%);
@@ -393,20 +265,21 @@ onMounted(async () => {
   overflow: hidden;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  box-shadow: var(--sh-2);
+  box-shadow: var(--sh-3);
 }
 .auth-hero {
   position: relative;
   min-height: 480px;
   background:
     linear-gradient(160deg, rgba(13, 148, 136, 0.85), rgba(15, 118, 110, 0.92)),
-    radial-gradient(circle at 30% 30%, #7ceadd33, transparent 60%),
+    radial-gradient(circle at 30% 30%, rgba(124, 234, 221, 0.2), transparent 60%),
     var(--brand-700);
   color: #fff;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   padding: 28px;
+  box-sizing: border-box;
 }
 .auth-hero .cap {
   position: absolute;
@@ -421,69 +294,27 @@ onMounted(async () => {
   gap: 18px;
   align-items: center;
 }
-.auth-hero h3 {
-  font-size: 22px;
-  color: #fff;
-}
-.auth-hero p {
-  color: #d8fbf4;
-  margin: 6px 0 0;
-  font-size: 13px;
-}
+.cap-icons .el-icon { font-size: 34px; }
+.cap-icons .el-icon:nth-child(2) { font-size: 40px; }
+.auth-hero h3 { font-size: 22px; color: #fff; margin: 0; }
+.auth-hero p { color: #d8fbf4; margin: 6px 0 0; font-size: 13px; }
+
 .auth-form {
-  padding: 40px 36px;
+  padding: 36px;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  box-sizing: border-box;
 }
-.auth-form h2 {
-  font-size: 22px;
-}
-.auth-form .sub {
-  color: var(--ink-500);
-  margin: 6px 0 18px;
-  font-size: 13px;
-}
-.auth-form .between {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-  margin: -6px 0 16px;
-}
+.auth-form h2 { font-size: 22px; color: var(--ink-900); margin: 0; }
+.auth-form .sub { color: var(--ink-500); margin: 6px 0 16px; font-size: 13px; }
 
-/* ===== 登录方式 pilltabs（对齐 theme.css） ===== */
-.mtab-wrap {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 18px;
-}
-.pilltabs {
-  display: inline-flex;
-  background: var(--bg-soft);
-  border-radius: var(--r-full);
-  padding: 3px;
-  gap: 2px;
-}
-.pilltabs .pill {
-  padding: 6px 16px;
-  border-radius: var(--r-full);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-500);
-  cursor: pointer;
-}
-.pilltabs .pill.active {
-  background: var(--brand-600);
-  color: #fff;
-}
-
-/* ===== 身份卡片（对齐 login.html 内联样式） ===== */
+/* ===== 身份卡片 ===== */
 .role-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
-  margin: 2px 0 12px;
+  margin: 2px 0 8px;
 }
 .role-tab {
   position: relative;
@@ -513,10 +344,8 @@ onMounted(async () => {
   color: var(--ink-500);
   transition: all 0.15s ease;
 }
-.role-tab:hover {
-  border-color: var(--brand-300);
-  color: var(--brand-700);
-}
+.role-tab .ric .el-icon { font-size: 19px; }
+.role-tab:hover { border-color: var(--brand-300); color: var(--brand-700); }
 .role-tab.active {
   border-color: var(--primary);
   background: var(--primary-softer);
@@ -527,14 +356,8 @@ onMounted(async () => {
   color: #fff;
   box-shadow: var(--sh-1);
 }
-.role-tab .rdesc {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--ink-400);
-}
-.role-tab.active .rdesc {
-  color: var(--brand-600);
-}
+.role-tab .rdesc { font-size: 11px; font-weight: 400; color: var(--ink-400); }
+.role-tab.active .rdesc { color: var(--brand-600); }
 .role-tab .dot {
   position: absolute;
   top: 8px;
@@ -547,15 +370,18 @@ onMounted(async () => {
   display: none;
   align-items: center;
   justify-content: center;
+  font-size: 11px;
 }
-.role-tab.active .dot {
-  display: flex;
+.role-tab.active .dot { display: flex; }
+.role-note {
+  margin: 0 0 16px;
+  font-size: 11.5px;
+  color: var(--ink-400);
+  text-align: center;
 }
 
-/* ===== 表单（对齐 theme.css 通用组件） ===== */
-.field {
-  margin-bottom: 16px;
-}
+/* ===== 表单 ===== */
+.field { margin-bottom: 16px; }
 .field label {
   display: block;
   font-size: 13px;
@@ -563,185 +389,44 @@ onMounted(async () => {
   color: var(--ink-700);
   margin-bottom: 6px;
 }
-.input {
-  width: 100%;
-  font-family: inherit;
-  font-size: 14px;
-  color: var(--ink-900);
-  background: #fff;
-  border: 1px solid var(--border-strong);
+.auth-form :deep(.el-input__wrapper) {
   border-radius: var(--r-md);
-  padding: 10px 12px;
-  outline: none;
-  transition: 0.15s;
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  min-height: 40px;
 }
-.input::placeholder {
-  color: var(--ink-400);
-}
-.input:focus {
-  border-color: var(--brand-400);
-  box-shadow: 0 0 0 3px var(--brand-100);
-}
-.row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.auth-form :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--brand-400) inset, 0 0 0 3px var(--brand-100);
 }
 .between {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin: -4px 0 16px;
 }
-.chk {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-600);
-  font-size: 13px;
-}
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  justify-content: center;
-  font-family: inherit;
+.login-btn {
+  width: 100%;
+  padding: 12px;
   font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
-  padding: 8px 14px;
-  border-radius: var(--r-md);
-  border: 1px solid transparent;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-  background: transparent;
-}
-.btn-primary {
-  background: var(--primary);
-  color: #fff;
-  box-shadow: var(--sh-1);
-}
-.btn-primary:hover {
-  background: var(--primary-hover);
-  color: #fff;
-}
-.btn-outline {
-  background: #fff;
-  border-color: var(--border-strong);
-  color: var(--ink-700);
-}
-.btn-outline:hover {
-  border-color: var(--brand-400);
-  color: var(--primary-hover);
-  background: var(--primary-softer);
-}
-.btn-outline:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.btn-block {
-  width: 100%;
-}
-
-/* ===== 绑定提示 / 演示账号（对齐 login.html 内联样式） ===== */
-.bind-note {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  font-size: 12px;
-  color: var(--ink-500);
-  background: var(--bg-subtle);
-  border: 1px dashed var(--border);
-  border-radius: 10px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  line-height: 1.65;
-}
-.bind-note svg {
-  flex: none;
-  margin-top: 2px;
-  color: var(--brand-600);
-}
-.demo-code {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 8px 12px;
-  font-size: 12.5px;
-  color: var(--brand-700);
-  background: var(--primary-softer);
-  border: 1px solid var(--brand-200);
-  border-radius: 8px;
-}
-.demo-code b {
-  font-size: 15px;
   letter-spacing: 2px;
-}
-.demo {
-  margin-top: 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.demo > summary {
-  padding: 9px 12px;
-  font-size: 12px;
-  color: var(--ink-500);
-  cursor: pointer;
-  background: var(--bg-subtle);
-  list-style: none;
-}
-.demo > summary::-webkit-details-marker {
-  display: none;
-}
-.demo-body {
-  padding: 10px 12px;
-  font-size: 12px;
-  color: var(--ink-600);
-  line-height: 1.9;
-}
-.demo-body code {
-  background: var(--bg-soft);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11.5px;
-}
-.tag-no {
-  color: var(--error);
-  font-weight: 600;
-}
-.tag-ok {
-  color: var(--success);
-  font-weight: 600;
+  border-radius: var(--r-md);
+  --el-button-bg-color: var(--primary);
+  --el-button-border-color: var(--primary);
+  --el-button-hover-bg-color: var(--brand-600);
+  --el-button-hover-border-color: var(--brand-600);
+  --el-button-active-bg-color: var(--brand-700);
+  --el-button-active-border-color: var(--brand-700);
 }
 
 /* ===== 工具类 ===== */
-.center {
-  text-align: center;
-}
-.small {
-  font-size: 12px;
-}
-.muted {
-  color: var(--ink-500);
-}
-.mt8 {
-  margin-top: 8px;
-}
-.mt16 {
-  margin-top: 16px;
-}
+.small { font-size: 12px; }
+.muted { color: var(--ink-500); }
+.mt12 { margin-top: 12px; }
 
 @media (max-width: 860px) {
-  .auth-card {
-    grid-template-columns: 1fr;
-  }
-  .auth-hero {
-    min-height: 160px;
-  }
-  .auth-hero .cap {
-    display: none;
-  }
+  .auth-card { grid-template-columns: 1fr; }
+  .auth-hero { min-height: 160px; }
+  .auth-hero .cap { display: none; }
 }
 </style>
