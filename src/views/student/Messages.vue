@@ -1601,7 +1601,7 @@ onUnmounted(() => {
               <div class="c-body">
                 <div class="c-name">
                   <BaseIcon v-if="c.pinned" name="pin" :size="11" class="pin-ic" />
-                  {{ c.name }}<time>{{ c.time }}</time>
+                  <span class="c-nm">{{ c.name }}</span><time>{{ c.time }}</time>
                 </div>
                 <div class="c-last">{{ c.last }}</div>
               </div>
@@ -2238,7 +2238,8 @@ onUnmounted(() => {
 .conv {
   display: flex;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 12px 14px 12px 11px;
+  border-left: 3px solid transparent;
   cursor: pointer;
   border-bottom: 1px solid var(--border);
   transition: 0.12s;
@@ -2500,7 +2501,7 @@ onUnmounted(() => {
 }
 .conv.active {
   background: #fff;
-  border-left: 3px solid var(--brand-600);
+  border-left-color: var(--brand-600);
 }
 .avatar {
   width: 34px;
@@ -2521,9 +2522,18 @@ onUnmounted(() => {
 }
 .c-name {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 600;
+  min-width: 0;
+}
+.c-nm {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .c-name time {
   font-size: 11px;
@@ -2798,14 +2808,18 @@ onUnmounted(() => {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--ink-400);
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
 }
 .conv:hover .more {
-  display: inline-flex;
+  opacity: 1;
+  pointer-events: auto;
 }
 .more:hover {
   background: var(--bg-soft);

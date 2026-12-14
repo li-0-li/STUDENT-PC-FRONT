@@ -169,7 +169,8 @@ async function load() {
           room: s.classroomName || '—',
           periodNo: s.periodNo || '',
           classTime: s.classTime,
-          durationMin: s.durationMin
+          durationMin: s.durationMin,
+          weekPattern: s.weekPattern || ''
         }
       }
     })
@@ -181,6 +182,13 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+/** 周次模式 → 单周 / 双周（week_patterns 形如 1-18 每周、1-17-2 单周、2-18-2 双周） */
+function parityOf(wp) {
+  const parts = String(wp || '').split('-').map((x) => Number(x))
+  if (parts.length < 3 || parts[2] !== 2) return ''
+  return parts[0] % 2 === 1 ? '单周' : '双周'
 }
 
 /** 本周课节数（统计条用） */
@@ -319,6 +327,7 @@ onMounted(async () => {
                 @click="openCell(grid[pi][di])"
               >
                 <b>{{ grid[pi][di].n }}</b>
+                <span v-if="parityOf(grid[pi][di].weekPattern)" class="parity">{{ parityOf(grid[pi][di].weekPattern) }}</span>
                 <div class="sub">{{ grid[pi][di].r }}</div>
               </div>
             </td>
@@ -348,6 +357,7 @@ onMounted(async () => {
         <div class="d-row"><span class="d-label">教室</span><span>{{ selected.room }}</span></div>
         <div class="d-row"><span class="d-label">节次</span><span>第 {{ selected.periodNo }} 节（{{ selected.durationMin || '—' }} 分钟）</span></div>
         <div class="d-row"><span class="d-label">时间</span><span>{{ fmtTime(selected.classTime) }}</span></div>
+        <div v-if="parityOf(selected.weekPattern)" class="d-row"><span class="d-label">周次</span><span>{{ parityOf(selected.weekPattern) }}上课</span></div>
       </template>
       <template #footer>
         <el-button @click="detailVisible = false">关闭</el-button>
@@ -408,6 +418,18 @@ onMounted(async () => {
   transform: translateY(-1px);
   box-shadow: var(--sh-1);
 }
+.parity {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  background: rgba(0, 0, 0, 0.08);
+  color: #555;
+  vertical-align: 1px;
+}
+
 .cls b {
   display: block;
   font-size: 12.5px;
